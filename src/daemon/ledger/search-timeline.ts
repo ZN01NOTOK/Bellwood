@@ -1,6 +1,9 @@
-import type { Proof } from "./search-proof.ts";
 import { createHash } from "node:crypto";
-import { HUB_SEARCH_DEFAULT_AROUND, HUB_SEARCH_READ_BATCH, HUB_SEARCH_READ_BYTES, HUB_SEARCH_PAGE_BYTES, HUB_SEARCH_VIEW_MESSAGES, HUB_SEARCH_VIEW_REPLIES } from "../../shared/limits.ts";
+import {
+  HUB_SEARCH_DEFAULT_AROUND, HUB_SEARCH_PAGE_BYTES, HUB_SEARCH_READ_BATCH, HUB_SEARCH_READ_BYTES,
+  HUB_SEARCH_VIEW_MESSAGES, HUB_SEARCH_VIEW_REPLIES, HUB_SEARCH_WALK_BLOCK, HUB_SEARCH_WALK_PAGES,
+} from "../../shared/limits.ts";
+import type { Proof } from "./search-proof.ts";
 import type { Db } from "../store/index.ts";
 import { fail } from "./context.ts";
 import type { MessageDbRow } from "./rows.ts";
@@ -70,7 +73,7 @@ export function* contextEvents(db: Db, reader: Reader, state: SearchWindow, at: 
   const card = lookup(db, reader, at);
   if (answer && !card.answer) throw fail("not_found", "该消息不可查阅");
   const target = answer ? answerRow(card, false) : card;
-  const anchor = answer ? replyPosition(db, reader.conversation, card, state.ceiling) : undefined;
+  const anchor = answer ? yield* replyPosition(card, locator(db, reader.conversation, state.ceiling)) : undefined;
   const center = anchor && anchor[1] !== 2 ? anchor[0] : at;
   function* neighbors(before: boolean) {
     const items: SearchChat[] = [];
@@ -104,13 +107,56 @@ export function* contextEvents(db: Db, reader: Reader, state: SearchWindow, at: 
   return events.slice(state.position?.[0] ?? 0);
 }
 
-export function replyPosition(db: Db, conversation: number, row: SearchChat, ceiling: number): Position {
+type Page = { lo: number | null; earliest: number; hit: number | null };
+export type Locate = (id: number, at: number) => Generator<undefined, number>;
+
+export function locator(db: Db, conversation: number, ceiling: number): Locate {
+  const blocks: Float64Array[] = [];
+  let count = 0;
+  let next = ceiling;
+  const page = (hi: number, at: number) => db.get<Page>(
+    `SELECT min(id) lo, min(created_at) earliest, max(id) FILTER (WHERE created_at<=?) hit
+     FROM (SELECT id,created_at FROM messages WHERE conversation_id=? AND id<=? ORDER BY id DESC LIMIT ?)`,
+    at, conversation, hi, HUB_SEARCH_READ_BATCH)!;
+  return function* (id, at) {
+    for (const [index, block] of blocks.entries()) {
+      const size = Math.min(HUB_SEARCH_WALK_BLOCK, count - index * HUB_SEARCH_WALK_BLOCK);
+      yield;
+      for (let i = 0; i < size; i++) {
+        const hi = block[2 * i]!;
+        if (hi <= id) return id;
+        if (block[2 * i + 1]! > at) continue;
+        const { hit } = page(hi, at);
+        yield;
+        return Math.max(id, hit ?? id);
+      }
+    }
+    for (let hi = next; hi > id;) {
+      const { lo, earliest, hit } = page(hi, at);
+      yield;
+      if (lo === null) break;
+      // Only advance the shared boundary past pages another reply can revisit.
+      if (count < HUB_SEARCH_WALK_PAGES) {
+        const offset = count % HUB_SEARCH_WALK_BLOCK;
+        if (!offset) blocks.push(new Float64Array(2 * HUB_SEARCH_WALK_BLOCK));
+        const block = blocks.at(-1)!;
+        block[2 * offset] = hi;
+        block[2 * offset + 1] = earliest;
+        count++;
+        next = lo - 1;
+      }
+      if (hit !== null) return Math.max(id, hit);
+      hi = lo - 1;
+    }
+    return id;
+  };
+}
+
+export function* replyPosition(row: SearchChat, locate: Locate | number): Generator<undefined, Position> {
   const { at, anchor, afterMessage } = row.answer!;
   if (anchor !== undefined) return [anchor, afterMessage ? 1 : 0, at ?? 0, row.id];
   if (at === undefined) return [Number.MAX_SAFE_INTEGER, 2, 0, row.id];
-  const earlier = db.get<{ id: number }>(
-    "SELECT id FROM messages WHERE conversation_id=? AND id<=? AND created_at<=? ORDER BY id DESC LIMIT 1", conversation, ceiling, at);
-  return [Math.max(row.id, earlier?.id ?? 0), 1, at, row.id];
+  return [typeof locate === "number" ? locate : yield* locate(row.id, at), 1, at, row.id];
 }
 
 function messagePosition(id: number): Position {
@@ -143,6 +189,7 @@ export function* buildView(db: Db, reader: Reader, state: SearchWindow, proof: P
   const resume = state.position ?? messagePosition(0);
   const ids: number[] = [];
   const replies: Position[] = [];
+  const locate = locator(db, reader.conversation, ceiling);
   const hash = createHash("sha256");
   let uncertain = false;
   let overflow = false;
@@ -164,7 +211,7 @@ export function* buildView(db: Db, reader: Reader, state: SearchWindow, proof: P
       }
       if (owner && row.noticeId === row.id && !row.original && included) uncertain = true;
       if (!row.answer) continue;
-      const key = replyPosition(db, reader.conversation, row, ceiling);
+      const key = yield* replyPosition(row, locate);
       if (key[1] !== 2 && (key[0] < start || (key[0] === start && !end && !key[1]) ||
           (end && (key[0] > end || (key[0] === end && key[1] > 0))))) continue;
       if (owner && row.answer.by === "unknown") uncertain = true;

@@ -38,7 +38,7 @@ export function* scanLiteral(rows: Iterable<Source | undefined>, state: KeywordW
       question = undefined;
     }
     if (!mask) continue;
-    const match = { ...doc.ref, mask, exact: 1, hash: fingerprint };
+    const match = { ...doc.ref, anchor: doc.anchor, mask, exact: 1, hash: fingerprint };
     if (!worker && field === "body") question = match;
     else add(match);
   }

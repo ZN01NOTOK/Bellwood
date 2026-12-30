@@ -42,7 +42,7 @@ export type Request =
   | { keywords: string[]; limit: number; offset: number };
 export type Ranked = {
   version: string; uncertain: boolean; total: number; direct: number; counts: number[];
-  matches: (Ref & { hash: string; exact: number; mask: number })[];
+  matches: (Ref & { anchor: number; hash: string; exact: number; mask: number })[];
 };
 export type Response = Ranked | "ready" | "append" | "build" | "added" | "full" | "corrupt";
 
@@ -137,7 +137,7 @@ function build(storage: IndexStorage) {
     const counts = keywords.map((_, i) => db.get<{ n: number }>("SELECT count(*) n FROM hits WHERE mask & ?", 1 << i)!.n);
     const stats = db.get<{ total: number; direct: number }>("SELECT count(*) total, count(*) FILTER (WHERE direct_mask<>0) direct FROM hits")!;
     const matches = db.all<Ranked["matches"][number]>(
-      `SELECT worker,id,field,hash,direct_mask<>0 AS exact,mask FROM hits JOIN refs ON refs.rowid=doc
+      `SELECT worker,id,field,anchor,hash,direct_mask<>0 AS exact,mask FROM hits JOIN refs ON refs.rowid=doc
        ORDER BY exact DESC,score,at DESC,anchor DESC,worker DESC,id DESC,field LIMIT ? OFFSET ?`, limit, offset);
     return { version, uncertain, counts, matches, ...stats };
   }

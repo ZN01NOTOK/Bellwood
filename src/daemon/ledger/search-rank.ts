@@ -155,10 +155,21 @@ export function ranker() {
   let deadline = Infinity;
   let evicted: string[] = [];
 
-  function drop(name: string) {
+  function drop(name: string, notify = true) {
     frozen.get(name)!.db.close();
     frozen.delete(name);
-    evicted.push(name);
+    if (notify) evicted.push(name);
+  }
+
+  function forget(names: string[]) {
+    for (const name of names) {
+      if (name === corpus) {
+        current?.db.close();
+        current = undefined;
+        full = undefined;
+      } else if (frozen.has(name)) drop(name, false);
+    }
+    current?.cap(availableBytes(frozen));
   }
 
   function releaseFrozen() {
@@ -254,5 +265,5 @@ export function ranker() {
       throw error;
     }
   }
-  return { run, close };
+  return { run, close, forget };
 }

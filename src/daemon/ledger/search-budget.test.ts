@@ -47,6 +47,25 @@ const batch: Source[] = [
 const query = { keywords: ["test", "two"], offset: 0, limit: 2 };
 const start = (corpus: string) => ({ start: corpus, corpus, mode: "build" as const, deadline: Infinity });
 
+it("closes forgotten indexes and restores the page budget before the next batch", () => {
+  const open = vi.spyOn(store, "openDatabase");
+  const index = ranker();
+  try {
+    index.run(start("one"));
+    index.run(query);
+    index.run(start("two"));
+    const [old, active] = open.mock.results.map(r => r.value as store.Db);
+    const limit = () => active!.get<{ max_page_count: number }>("PRAGMA max_page_count")!.max_page_count;
+    const size = active!.get<{ page_size: number }>("PRAGMA page_size")!.page_size;
+    expect(limit()).toBeLessThan(Math.floor(HUB_SEARCH_INDEX_BYTES / size));
+    index.forget(["one"]);
+    expect(() => old!.get("SELECT 1")).toThrow();
+    expect(limit()).toBe(Math.floor(HUB_SEARCH_INDEX_BYTES / size));
+    index.run({ batch });
+    expect(index.run(query).result).toMatchObject({ total: 2 });
+  } finally { index.close(); open.mockRestore(); }
+});
+
 it.each(["INSERT INTO docs", "INSERT INTO hits", "DELETE FROM hits WHERE"])("replays only the transaction that filled during %s", sql => {
   const open = vi.spyOn(store, "openDatabase");
   const index = ranker();

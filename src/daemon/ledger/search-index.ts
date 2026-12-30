@@ -9,7 +9,7 @@ import { ranker, type Reply, type Request, type Response } from "./search-rank.t
 import { scanLiteral } from "./search-scan.ts";
 import { sources, type Source } from "./search-sources.ts";
 
-function channel(): Port & { close(): void; readonly stopping?: Promise<number> } {
+function channel(): Port & { close(): void; forget(session: number): void; readonly stopping?: Promise<number> } {
   const worker = new Worker(new URL("./search-thread.ts", import.meta.url), { execArgv: [] });
   const bases = new Map<string, Base>();
   let pending: ((res?: Reply) => void) | undefined;
@@ -21,6 +21,16 @@ function channel(): Port & { close(): void; readonly stopping?: Promise<number> 
     stopping = worker.terminate();
   }
   worker.on("error", close).on("exit", close).on("message", (res: Reply) => pending?.(res));
+
+  function forget(session: number) {
+    const corpora: string[] = [];
+    for (const [corpus, base] of bases) {
+      if (base.session !== session) continue;
+      bases.delete(corpus);
+      corpora.push(corpus);
+    }
+    if (corpora.length) worker.postMessage({ forget: corpora });
+  }
 
   function* send(request: Request) {
     let result: Response | undefined;
@@ -40,7 +50,7 @@ function channel(): Port & { close(): void; readonly stopping?: Promise<number> 
     if (stopping || !result) throw fail("conflict", "全文索引暂时不可用，请重试或用 --scope chat 浏览");
     return result;
   }
-  return { send, close, serial: 0, bases, get stopping() { return stopping; } };
+  return { send, close, forget, serial: 0, bases, get stopping() { return stopping; } };
 }
 
 interface Lane {
@@ -55,8 +65,8 @@ const lanes = new WeakMap<LedgerContext, Lane>();
 
 export function clearIndex(ctx: LedgerContext, session?: number) {
   const lane = lanes.get(ctx);
-  if (!lane || (session !== undefined && session !== lane.session &&
-    ![...lane.port?.bases.values() ?? []].some(base => base.session === session))) return;
+  if (!lane) return;
+  if (session !== undefined && session !== lane.session) return lane.port?.forget(session);
   clearTimeout(lane.idle);
   lane.port?.close();
   if (session === undefined) {

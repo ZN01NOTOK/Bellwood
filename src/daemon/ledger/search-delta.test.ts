@@ -207,3 +207,32 @@ it("keeps three proven scopes hot and discards dormant indexes and cursors on ar
     expect(batches()).toHaveLength(1);
   } finally { send.mockRestore(); close(); }
 });
+
+it("finishes a pending page once when another project's cached session is archived", async () => {
+  const { ledger, db, lin, search, post, createPm, close } = fixture();
+  const send = vi.spyOn(Worker.prototype, "postMessage");
+  try {
+    const other = createPm("Other");
+    const first = post("match first", other);
+    post("match last", other);
+    post("match private");
+    post("match local");
+    const args = { keywords: ["match"], limit: 1 };
+    const page = await search(args, other);
+    const local = await search(args);
+    const audits = () => db.get<{ n: number }>("SELECT count(*) n FROM hub_calls WHERE command='search'")!.n;
+    const before = audits();
+    send.mockClear();
+    const pending = search({ cursor: page.cursor! }, other);
+    expect(send.mock.calls[0]?.[0]).toMatchObject({ start: expect.any(String) });
+    ledger.archivePm(lin.pmId);
+    ledger.unarchivePm(lin.pmId);
+    expect(await pending).toMatchObject({ total: 2, hits: [{ messageId: first }] });
+    expect(audits()).toBe(before + 1);
+    expect(send.mock.calls.filter(([r]) => r.start)).toHaveLength(1);
+    await expect(search({ cursor: local.cursor! })).rejects.toThrow(/续页/);
+    send.mockClear();
+    await search(args);
+    expect(send.mock.calls.some(([r]) => r.batch)).toBe(true);
+  } finally { send.mockRestore(); close(); }
+});

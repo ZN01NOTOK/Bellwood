@@ -3,7 +3,7 @@ import type { Db } from "../store/index.ts";
 import type { MessageDbRow } from "./rows.ts";
 import { searchChatPage } from "./search-chat.ts";
 import type { KeywordWindow, Reader } from "./search-cursor.ts";
-import { answerRow, replyPosition, scan } from "./search-timeline.ts";
+import { answerRow, locator, replyPosition, scan, type Locate } from "./search-timeline.ts";
 import { tasks, workerMessages } from "./search-workers.ts";
 
 export type Ref = { worker: number; id: number; field: string };
@@ -16,7 +16,7 @@ export type Document = {
   hit: HubSearchHit;
 };
 
-function* chat(db: Db, reader: Reader, state: KeywordWindow, rows: MessageDbRow[]) {
+function* chat(db: Db, reader: Reader, state: KeywordWindow, rows: MessageDbRow[], locate: Locate | number) {
   const owner = state.scope === "user";
   for (const row of searchChatPage(db, rows, reader.pm)) {
     if (row.original) continue;
@@ -34,7 +34,7 @@ function* chat(db: Db, reader: Reader, state: KeywordWindow, rows: MessageDbRow[
     if (!answer || (owner && (answer.by !== "user" || !answer.words))) continue;
     const reply = answerRow(row, owner);
     yield {
-      ref: { worker: 0, id, field: "answer" }, anchor: replyPosition(db, reader.conversation, row, state.ceiling)[0],
+      ref: { worker: 0, id, field: "answer" }, anchor: (yield* replyPosition(row, locate))[0],
       ...(answer.anchor === undefined && answer.at !== undefined && { floating: true as const }),
       text: reply.text,
       hit: { kind: "message", messageId: id, where: reply.where, label: answer.label, createdAt: reply.createdAt, answer: true, snippet: "" },
@@ -72,17 +72,18 @@ function* workers(db: Db, reader: Reader, state: KeywordWindow, ref?: Ref) {
 export function* sources(db: Db, reader: Reader, state: KeywordWindow, after?: number): Generator<Source | undefined> {
   if (state.scope !== "workers") {
     const first = (after ?? 0) + 1;
+    const locate = locator(db, reader.conversation, state.ceiling);
     for (const rows of scan(db, reader, first, state.ceiling, false, first, state.scope === "user")) {
-      yield* chat(db, reader, state, rows);
+      yield* chat(db, reader, state, rows, locate);
       yield;
     }
   }
   if (after === undefined && (state.scope === "workers" || state.scope === "all")) yield* workers(db, reader, state);
 }
 
-export function* current(db: Db, reader: Reader, state: KeywordWindow, ref: Ref): Generator<void, Document | undefined> {
+export function* current(db: Db, reader: Reader, state: KeywordWindow, ref: Ref & { anchor: number }): Generator<void, Document | undefined> {
   const rows = ref.worker ? workers(db, reader, state, ref) : chat(db, reader, state, db.all<MessageDbRow>(
-    "SELECT * FROM messages WHERE conversation_id=? AND id=?", reader.conversation, ref.id));
+    "SELECT * FROM messages WHERE conversation_id=? AND id=?", reader.conversation, ref.id), ref.anchor);
   for (const doc of rows) {
     if (doc && !("hint" in doc) && doc.ref.field === ref.field && doc.ref.id === ref.id) return doc;
     yield;

@@ -5,7 +5,7 @@ import {
 import { fail, type LedgerContext } from "./context.ts";
 import { restartScan, reuse, type Proof } from "./search-proof.ts";
 import type { KeywordWindow, Reader } from "./search-cursor.ts";
-import { ranker, type Reply, type Request, type Response } from "./search-rank.ts";
+import { ranker, type Ranked, type Reply, type Request, type Response } from "./search-rank.ts";
 import { scanLiteral } from "./search-scan.ts";
 import { sources, type Source } from "./search-sources.ts";
 
@@ -75,16 +75,31 @@ export function clearIndex(ctx: LedgerContext, session?: number) {
   }
 }
 
-type Base = { session: number; key: string; ceiling: number; worker: number; extendable: boolean; proof?: Proof };
+type Base = {
+  session: number;
+  key: string;
+  ceiling: number;
+  worker: number;
+  proof?: Proof;
+  extendable: boolean;
+  latestFloating?: number | null;
+};
 type Port = { send(request: Request): Generator<void | Promise<void>, Response>; bases: Map<string, Base>; serial: number };
 
 function plainTail(ctx: LedgerContext, reader: Reader, base: Base, ceiling: number) {
-  return base.extendable && !ctx.db.get(
-    `SELECT 1 FROM messages m WHERE id>? AND id<=? AND kind!='tool'
-       AND (conversation_id=? OR worker_id IN (SELECT id FROM workers WHERE pm_conversation_id=?))
-       AND NOT (sender IN ('user','agent') AND kind='text' AND
-         (conversation_id!=? OR (meta IS NULL AND worker_id IS NULL))) LIMIT 1`,
-    base.ceiling, ceiling, reader.conversation, reader.conversation, reader.conversation);
+  const { conversation } = reader;
+  // Even invisible tool rows can move an answer positioned by time.
+  return base.extendable && base.latestFloating !== null && !ctx.db.get(
+    `SELECT 1 FROM messages WHERE id>? AND id<=? AND (
+       (conversation_id=? AND created_at<=?) OR
+       (kind!='tool' AND (conversation_id=? OR worker_id IN (SELECT id FROM workers WHERE pm_conversation_id=?))
+         AND NOT (sender IN ('user','agent') AND kind='text' AND
+           (conversation_id!=? OR (meta IS NULL AND worker_id IS NULL))))) LIMIT 1`,
+    base.ceiling, ceiling, conversation, base.latestFloating ?? null, conversation, conversation, conversation);
+}
+
+function checkedPage(state: KeywordWindow, result: Ranked) {
+  return state.version && state.version !== result.version ? undefined : result;
 }
 
 function* indexed(ctx: LedgerContext, reader: Reader, state: KeywordWindow, port: Port, deadline: number, proof?: Proof) {
@@ -96,17 +111,17 @@ function* indexed(ctx: LedgerContext, reader: Reader, state: KeywordWindow, port
     (base.ceiling === ceiling || plainTail(ctx, reader, base, ceiling)) && reuse(ctx.db, proof, base.proof) ? base : undefined;
   const append = prior && prior.ceiling < ceiling ? prior : undefined;
   const key = prior && !append ? prior.key : String(++port.serial);
-  const next = { session: reader.session, key, ceiling, worker, proof, extendable: prior?.extendable ?? !state.offset };
+  const next: Base = { session: reader.session, key, ceiling, worker, proof, extendable: false };
   bases.delete(corpus);
   function stopped(status: Response) {
-    if (status === "full") bases.set(corpus, { ...next, extendable: false });
+    if (status === "full") bases.set(corpus, next);
     return status;
   }
   const mode = append ? "append" : prior ? "reuse" : "build";
   const start = yield* send({ start: key, corpus, base: base?.key, deadline, mode });
+  if (start === "ready" || start === "append") next.latestFloating = prior?.latestFloating;
   if (start !== "ready") {
     if (start !== "build" && start !== "append") return stopped(start);
-    if (start === "build") next.extendable = !state.offset;
     let batch: Source[] = [];
     let bytes = 0;
     for (const doc of sources(ctx.db, reader, state, start === "append" ? append?.ceiling : undefined)) {
@@ -114,8 +129,10 @@ function* indexed(ctx: LedgerContext, reader: Reader, state: KeywordWindow, port
         yield;
         continue;
       }
-      // A backdated append can move an older answer whose anchor was inferred from time.
-      if ("floating" in doc) next.extendable = false;
+      if ("floating" in doc && next.latestFloating !== null) {
+        const at = doc.hit.createdAt;
+        next.latestFloating = Number.isSafeInteger(at) && at >= 0 ? Math.max(next.latestFloating ?? at, at) : null;
+      }
       const size = Buffer.byteLength(doc.text);
       if (batch.length && (batch.length >= HUB_SEARCH_READ_BATCH || bytes + size > HUB_SEARCH_READ_BYTES)) {
         const status = yield* send({ batch });
@@ -133,8 +150,12 @@ function* indexed(ctx: LedgerContext, reader: Reader, state: KeywordWindow, port
   }
   const { keywords, limit, offset } = state;
   const result = yield* send({ keywords, limit, offset });
-  if (typeof result !== "string") bases.set(corpus, next);
-  return result;
+  if (typeof result === "string") return result;
+  const page = checkedPage(state, result);
+  // Even a rejected page owns a completed index that session cleanup must be able to forget.
+  next.extendable = !!page;
+  bases.set(corpus, next);
+  return page;
 }
 
 function* fill(ctx: LedgerContext, reader: Reader, state: KeywordWindow, port: Port, deadline: number, proof?: Proof) {
@@ -147,7 +168,7 @@ function* fill(ctx: LedgerContext, reader: Reader, state: KeywordWindow, port: P
     state.literalOnly = true;
     if (proof) restartScan(ctx.db, proof, state.ceiling);
   }
-  return yield* scanLiteral(sources(ctx.db, reader, state), state);
+  return checkedPage(state, yield* scanLiteral(sources(ctx.db, reader, state), state));
 }
 
 export function* ranked(ctx: LedgerContext, reader: Reader, state: KeywordWindow, deadline: number, proof?: Proof) {

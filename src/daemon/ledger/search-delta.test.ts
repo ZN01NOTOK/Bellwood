@@ -236,3 +236,144 @@ it("finishes a pending page once when another project's cached session is archiv
     expect(send.mock.calls.some(([r]) => r.batch)).toBe(true);
   } finally { send.mockRestore(); close(); }
 });
+
+const rejections = ["build", "reuse", "frozen", "append"].flatMap(path =>
+  ["grow", "revalidate", "archive"].map(action => ({ path, action })));
+
+it.each(rejections)("keeps the rejected $path index mapped before $action", async ({ path, action }) => {
+  const { ledger, lin, post, db, createPm, search, close } = fixture();
+  const send = vi.spyOn(Worker.prototype, "postMessage");
+  const start = () => send.mock.calls.findLast(([r]) => r.start)![0];
+  try {
+    const other = createPm("Other");
+    post("match other", other);
+    post("match one");
+    post("match two");
+    const args = { keywords: ["match"], limit: 1 };
+    const small = await search(args);
+    const target = post("match three");
+    const old = { cursor: (await search(args)).cursor! };
+    db.get("UPDATE messages SET text='edited' WHERE id=? RETURNING id", target);
+    if (path === "append") await search({ cursor: small.cursor! });
+    if (path === "reuse" || path === "frozen") await search(args);
+    if (path === "frozen") await search(args, other);
+    await expect(search(old)).rejects.toThrow(/记录有变化或续页已过期/);
+    const rejected = start();
+    expect(rejected.mode).toBe(path === "frozen" ? "reuse" : path);
+    if (action === "revalidate") {
+      expect(await search(args)).toMatchObject({ total: 2 });
+      expect(start()).toMatchObject({ mode: "reuse", base: rejected.start });
+    }
+    if (action !== "archive") {
+      post("match four");
+      expect(await search(args)).toMatchObject({ total: 3 });
+      expect(start()).toMatchObject({ mode: action === "grow" ? "build" : "append", base: rejected.start });
+      return;
+    }
+    await search(args, other);
+    if (path === "frozen") expect(start().mode).toBe("reuse");
+    ledger.archivePm(lin.pmId);
+    expect(send.mock.calls.some(([r]) => r.forget?.includes(rejected.corpus))).toBe(true);
+    ledger.unarchivePm(lin.pmId);
+    await expect(search(old)).rejects.toThrow(/续页/);
+    await search(args);
+    expect(start()).toMatchObject({ mode: "build", base: undefined });
+  } finally { send.mockRestore(); close(); }
+});
+
+it.each(["all", "chat", "user", "workers"] as const)("appends the complete tail after a successful %s rewind", async scope => {
+  const { ledger, lin, post, search, close, clock } = fixture();
+  const send = vi.spyOn(Worker.prototype, "postMessage");
+  const start = () => send.mock.calls.findLast(([r]) => r.start)![0];
+  try {
+    ledger.hubCall(lin.sessionId, "worker.start", { title: "match", task: "match", noWorktree: true });
+    post("match first");
+    post("match second");
+    const args = { keywords: ["match"], scope };
+    const more = { cursor: (await search({ ...args, limit: 1 })).cursor! };
+    const second = await search(more);
+    expect(start().mode).toBe("reuse");
+    const id = post("match third");
+    await search(args);
+    expect(await search(more)).toEqual(second);
+    expect(start().mode).toBe("build");
+    await search({ ...args, scope: scope === "user" ? "workers" : "user" });
+    send.mockClear();
+    expect(await search(args)).toEqual(ledger.hubCall(lin.sessionId, "search", args).data);
+    expect(start().mode).toBe("append");
+    const sent = () => send.mock.calls.flatMap(([r]) => r.batch ?? []).map(doc => doc.ref.id);
+    expect(sent()).toEqual(scope === "workers" ? [] : [id]);
+    send.mockClear();
+    ledger.applyDriverEvent(lin.sessionId, { type: "agent.text", uuid: "reply", text: "match", at: ++clock.now });
+    expect(await search(args)).toEqual(ledger.hubCall(lin.sessionId, "search", args).data);
+    expect(start().mode).toBe("append");
+    expect(sent()).toHaveLength(scope === "chat" || scope === "all" ? 1 : 0);
+  } finally { send.mockRestore(); close(); }
+});
+
+it.each(["late", "equal", "mixed", "linked", "fractional"])("checks every tail row against all floating answers: %s", async kind => {
+  const { ledger, db, lin, clock, search, post, createPm, close } = fixture();
+  const send = vi.spyOn(Worker.prototype, "postMessage");
+  try {
+    const other = createPm("Other");
+    const latest = clock.now + 20;
+    const times = [latest, latest - 10];
+    if (kind === "equal") times.reverse();
+    for (const at of times) {
+      const card = ledger.hubCall(lin.sessionId, "ask", { text: "question" }).data;
+      clock.now = at;
+      const notice = ledger.resolveRouterItem(card.item!.id, { clientId: String(at), note: "match" }).messageId!;
+      ledger.applyDriverEvent(lin.sessionId, { type: "message.delivered", messageIds: [notice], at });
+      if (kind !== "linked") db.run("DELETE FROM messages WHERE id=?", notice);
+      if (kind === "fractional" && at === latest) {
+        db.run("UPDATE router_items SET resolution_json=json_set(resolution_json,'$.resolvedAt',?) WHERE id=?", at + 0.5, card.item!.id);
+      }
+    }
+    const args = { keywords: ["match"] };
+    const check = async (mode: string) => {
+      send.mockClear();
+      expect(await search(args)).toEqual(ledger.hubCall(lin.sessionId, "search", args).data);
+      expect(send.mock.calls.find(([r]) => r.start)?.[0].mode).toBe(mode);
+    };
+    await check("build");
+    await check("reuse");
+    const tool = (delta: number) => {
+      clock.now = latest + delta;
+      ledger.applyDriverEvent(lin.sessionId, { type: "agent.tool", name: "read_file", uuid: String(delta),
+        toolUseId: String(delta), input: {}, at: clock.now });
+    };
+    post("foreign", other);
+    tool(kind === "late" || kind === "fractional" ? 1 : kind === "equal" ? 0 : -1);
+    if (kind === "mixed") tool(2);
+    await check(kind === "late" || kind === "linked" ? "append" : "build");
+    if (kind === "late") {
+      expect(send.mock.calls.some(([r]) => r.batch)).toBe(false);
+      post("match after tool");
+      tool(2);
+      await check("append");
+      expect(send.mock.calls.flatMap(([r]) => r.batch ?? [])).toHaveLength(1);
+      tool(-1);
+      await check("build");
+    }
+  } finally { send.mockRestore(); close(); }
+});
+
+it("invalidates a rejected page when its out-of-window notice disappears", async () => {
+  const { ledger, lin, post, db, search, clock, close } = fixture();
+  const send = vi.spyOn(Worker.prototype, "postMessage");
+  try {
+    post("match first");
+    const card = ledger.hubCall(lin.sessionId, "ask", { text: "match" }).data;
+    const args = { keywords: ["match"] };
+    const old = await search({ ...args, limit: 1 });
+    const notice = ledger.resolveRouterItem(card.item!.id, { clientId: "reply", note: "match" }).messageId!;
+    ledger.applyDriverEvent(lin.sessionId, { type: "message.delivered", messageIds: [notice], at: ++clock.now });
+    await search(args);
+    await expect(search({ cursor: old.cursor! })).rejects.toThrow(/记录有变化/);
+    db.run("DELETE FROM messages WHERE id=?", notice);
+    post("match later");
+    send.mockClear();
+    expect(await search(args)).toEqual(ledger.hubCall(lin.sessionId, "search", args).data);
+    expect(send.mock.calls.find(([r]) => r.start)?.[0].mode).toBe("build");
+  } finally { send.mockRestore(); close(); }
+});

@@ -387,11 +387,15 @@ fn is_search_invocation(args: &[String]) -> bool {
         if token == "--" {
             return tokens.next() == Some("search");
         }
-        if !token.starts_with("--") {
+        // A boolean flag from another command must never consume that command as its value.
+        let flag = token.split_once('=').map_or(token, |(name, _)| name);
+        if !matches!(
+            flag,
+            "--scope" | "--limit" | "--at" | "--around" | "--after" | "--cursor"
+        ) {
             return token == "search";
         }
-        // Every search option before the command takes a value.
-        if !token.contains('=') && tokens.next().is_none_or(|value| value.starts_with("--")) {
+        if flag == token && tokens.next().is_none_or(|value| value.starts_with("--")) {
             return false;
         }
     }
@@ -407,7 +411,10 @@ fn response_failure(
     if !search {
         return DirectPipeOutcome::Fallback(failure);
     }
-    let _ = writeln!(stderr, "搜索请求可能已经执行，但未收到有效回应。请升级或重启匹配版本的服务，未自动重发。");
+    let _ = writeln!(
+        stderr,
+        "搜索请求可能已经执行，但未收到有效回应。请升级或重启匹配版本的服务，未自动重发。"
+    );
     let _ = stderr.flush();
     DirectPipeOutcome::Exit(3)
 }

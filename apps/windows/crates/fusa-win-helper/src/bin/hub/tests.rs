@@ -396,7 +396,10 @@ fn direct_pipe_falls_back_to_hub_session_grant_only_when_hub_token_missing_or_em
 fn search_help_and_connection_failures_can_use_node() {
     for args in ["search --help", "search term -h", "help search"] {
         let outcome = try_direct_pipe_with(
-            &args.split_whitespace().map(String::from).collect::<Vec<_>>(),
+            &args
+                .split_whitespace()
+                .map(String::from)
+                .collect::<Vec<_>>(),
             ".",
             |_| unreachable!(),
             || unreachable!(),
@@ -452,11 +455,44 @@ fn search_env(key: &str) -> Result<String, env::VarError> {
 }
 
 #[test]
+fn graph_node_named_search_preserves_stdin_and_fallback() {
+    for args in [
+        "--stdin graph --stdin ask search --question Q",
+        "--stdin graph --stdin done search",
+        "--stdin graph --stdin ask search --help",
+    ] {
+        let argv = args
+            .split_whitespace()
+            .map(String::from)
+            .collect::<Vec<_>>();
+        let outcome = try_direct_pipe_with(
+            &argv,
+            ".",
+            search_env,
+            || Ok(b"details".to_vec()),
+            |_, _, req| {
+                assert_eq!(req.stdin_utf8.as_deref(), Some("details"));
+                Ok((404, Vec::new()))
+            },
+            (&mut Vec::new(), &mut Vec::new()),
+        );
+        assert!(matches!(
+            outcome,
+            DirectPipeOutcome::Fallback(DirectPipeFailure::HttpNotFound404 { .. })
+        ));
+    }
+}
+
+#[test]
 fn search_never_falls_back_after_sending() {
     for args in [
         "search -- --help --stdin",
         "--scope user search term",
         "--scope=chat search term",
+        "--scope user --limit=2 search -- --stdin",
+        "--at 1 --around 0 search",
+        "--cursor search search",
+        "--scope chat --after 1 -- search",
         "-- search term",
     ] {
         for reply in [
@@ -467,7 +503,10 @@ fn search_never_falls_back_after_sending() {
         ] {
             let mut stderr = Vec::new();
             let outcome = try_direct_pipe_with(
-                &args.split_whitespace().map(String::from).collect::<Vec<_>>(),
+                &args
+                    .split_whitespace()
+                    .map(String::from)
+                    .collect::<Vec<_>>(),
                 ".",
                 search_env,
                 || unreachable!(),

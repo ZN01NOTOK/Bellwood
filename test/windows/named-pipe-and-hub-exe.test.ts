@@ -12,6 +12,7 @@ import { removeTreeWithRetry, requireWinHelperBinary } from "../../src/daemon/pl
 import { DaemonAlreadyRunningError } from "../../src/daemon/store/index.ts";
 import { ENV_HOME, ENV_HUB_SOCK, ENV_HUB_TOKEN, ENV_PORT, VENDOR_LIST } from "../../src/shared/index.ts";
 import { isWindowsNamedPipe, resolveHubPaths } from "../../src/shared/paths.ts";
+import { SEARCH_FLAGS } from "../../src/shared/search-input.ts";
 import { writeDiagLog } from "./diag-helper.ts";
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -98,11 +99,10 @@ describe.runIf(process.platform === "win32")("Windows 真机集成：命名管�
     }
 
     const token = tokens.issue(77);
+    const env = { ...process.env, [ENV_HUB_TOKEN]: token, [ENV_HUB_SOCK]: endpoint };
     const hub = installHubShim({ binDir });
     const run = async (args: string[], routes: string[], calls: number) => {
-      const result = await runChildAsync(hub, args, {
-        env: { ...process.env, [ENV_HUB_TOKEN]: token, [ENV_HUB_SOCK]: endpoint },
-      });
+      const result = await runChildAsync(hub, args, { env });
       expect.soft(requests.splice(0)).toEqual(routes);
       expect.soft(ledger.calls.splice(0).map(call => call.command)).toEqual(Array(calls).fill("search"));
       expect(result.stderr.includes(token)).toBe(false);
@@ -115,7 +115,12 @@ describe.runIf(process.platform === "win32")("Windows 真机集成：命名管�
     writeFileSync(config, JSON.stringify({ node, main }));
     expect((await run(search, ["POST /v1/search"], 1)).status).toBe(0);
     installHubShim({ binDir });
+    const ask = await runChildAsync(hub, ["--stdin", "graph", "--stdin", "ask", "search", "--question", "Q"], { env, input: "details\n" });
+    expect(ask.status).toBe(0);
+    expect(requests.splice(0)).toEqual(["POST /hub/cli", "POST /v1/ask"]);
+    expect(ledger.calls.splice(0)).toEqual([{ sessionId: 77, command: "ask", args: { node: "search", text: "Q\n\ndetails" } }]);
     expect((await run(["search", "--", "--help"], direct, 1)).status).toBe(0);
+    expect((await run(["--scope", "user", "--limit=2", "search", "--", "--stdin"], direct, 1)).status).toBe(0);
     for (const args of [["help", "search"], ["search", "--help"], ["search", "term", "-h"]]) {
       const help = await run(args, [], 0);
       expect(help.status).toBe(0);
@@ -126,9 +131,13 @@ describe.runIf(process.platform === "win32")("Windows 真机集成：命名管�
     expect.soft(lost.status).toBe(3);
     expect.soft(lost.stderr).toContain("可能已经执行");
     mode = "legacy";
-    const unsupported = await run(search, ["POST /hub/cli"], 0);
-    expect.soft(unsupported.status).toBe(3);
-    expect.soft(unsupported.stderr).toContain("升级或重启");
+    const prefixes = [["--scope", "user", "--after", "1", "--limit", "2"], ["--at", "1", "--around", "0"], ["--cursor", "search"]];
+    expect(prefixes.flat().filter(arg => arg.startsWith("--")).sort()).toEqual(SEARCH_FLAGS.map(flag => `--${flag}`).sort());
+    for (const args of [search, ...prefixes.map(prefix => [...prefix, "search"])]) {
+      const unsupported = await run(args, ["POST /hub/cli"], 0);
+      expect.soft(unsupported.status).toBe(3);
+      expect.soft(unsupported.stderr).toContain("升级或重启");
+    }
   });
 
   it("cmd / pwsh / Git Bash 调用 hub.exe 传递特殊元字符、中文、emoji 与多行 stdin 逐字节无损；Git Bash 下 /model 参数报可读中文错", { timeout: 30_000 }, async () => {

@@ -345,21 +345,3 @@ it("does not grant on rollback, upgrade a plain request or transfer access to an
     expect(() => ledger.hubCall(session, "search", { at })).toThrow(/授权/);
   } finally { close(); }
 });
-
-it("delivers a PM card and a Worker search grant only to their intended recipients", () => {
-  const { ledger, lin, post, take, start, brief, workerSessionOf, close } = fixture();
-  try {
-    ledger.hubCall(lin.sessionId, "ask", { text: "Keep drafts?" });
-    const id = post("Check the history");
-    const pm = render(ledger, lin.sessionId, id);
-    expect(pm.text).toContain("Keep drafts?");
-    expect(pm.text).not.toContain(grantNote);
-    const job = ledger.hubCall(lin.sessionId, "worker.start", start(take(id))).data.worker;
-    const session = workerSessionOf(job.id).id;
-    const launch = render(ledger, session, brief(session));
-    expect(launch.priority).toMatchObject({ source: "user", required: true });
-    expect(launch.text).toContain(grantNote);
-    expect(launch.text).not.toContain("Keep drafts?");
-    expect(ledger.deliverySuffix!(session, [brief(session)]).agenda).toBeUndefined();
-  } finally { close(); }
-});

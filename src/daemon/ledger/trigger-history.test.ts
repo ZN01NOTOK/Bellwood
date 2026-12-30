@@ -392,3 +392,24 @@ it("counts ordinary reports separately from structured problem reports", () => {
   expect(count({ serial: 2 })).toBe(1);
   expect(count({ status: "problem" })).toBe(1);
 });
+
+it("warns only on setting a status filter", () => {
+  const event = { kind: "report", status: "problem" } as const;
+  const added = f.hub("trigger.add", { name: "Check", body: "Read", event });
+  expect(added.text).toContain("omit --status");
+  const triggerId = added.data.trigger.id;
+  expect(f.hub("trigger.edit", { triggerId, body: "Check" }).text).not.toContain("omit --status");
+  expect(f.hub("trigger.edit", { triggerId, event: { ...event, nth: 2 } }).text).toContain("omit --status");
+  expect(f.hub("trigger.edit", { triggerId, event: { kind: "report", nth: 2 } }).text).not.toContain("omit --status");
+});
+
+it("warns on serial pre-start status filters and leaves verified reviews alone", () => {
+  const event = { kind: "before-worker-start", serial: 2 } as const;
+  const added = f.hub("trigger.add", { name: "Compare", body: "Read", event: { ...event, status: "problem" } });
+  expect(added.text).toContain("omit --status");
+  const triggerId = added.data.trigger.id;
+  expect(f.hub("trigger.edit", { triggerId, event }).text).not.toContain("omit --status");
+  expect(f.hub("trigger.edit", { triggerId, event: { ...event, status: "done" } }).text).toContain("omit --status");
+  const review = { kind: "review-result", status: "problem" } as const;
+  expect(f.hub("trigger.add", { name: "Review", body: "Check", event: review }).text).not.toContain("omit --status");
+});

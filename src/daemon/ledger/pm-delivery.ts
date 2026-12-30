@@ -1,4 +1,3 @@
-import { withAskReminder } from "./ask-reminder.ts";
 import { pendingResult } from "./pm-results.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
 import { hasGrantedBrief } from "./search-cursor.ts";
@@ -149,7 +148,7 @@ export function createPmDelivery(
     const t = now();
     const { hasCandidates, ...notice } = noticeSuffix(db, sessionId, messageIds, now);
     const agenda = pmAgendaFooterFor(db, sessionId, messageIds, hasCandidates, t, preamble);
-    const footer = withAskReminder(db, sessionId, messageIds, withResultHint(withQuietUpdates(db, sessionId, main, agenda), agenda.resultHint));
+    const footer = withResultHint(withQuietUpdates(db, sessionId, main, agenda), agenda.resultHint);
     const memory = memoryAuditReminderFor(db, sessionId, t);
     const roleMemoryDir = roleMemoryDirLineFor(db, sessionId, messageIds, options?.roleMemoryDirOf);
     return {

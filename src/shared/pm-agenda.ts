@@ -82,7 +82,7 @@ export type AgendaFooter = (
   | { kind: "hint"; quiet?: never; text: string }
   | { kind: "quiet"; quiet: number[]; text: string }
   | { kind: "snapshot"; quiet?: number[]; version: number; lines: AgendaLine[]; text: string; compactionId?: number }
-) & { askHints?: number[]; resultHint?: { messageId: number; compactionId: number } };
+) & { resultHint?: { messageId: number; compactionId: number } };
 
 export const PM_AGENDA_PREAMBLE_HEADING = "## 该你做的（账本实时状态；和上面的交接或记录冲突时以这里为准）";
 

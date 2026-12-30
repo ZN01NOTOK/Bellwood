@@ -16,7 +16,6 @@ import { recoverResultReceiptsIn } from "./trigger-delivery.ts";
 import { installResourceGuard } from "./workers/resources.ts";
 import { installGraphEvidence } from "./task-groups.ts";
 import { createPmDelivery } from "./pm-delivery.ts";
-import { releaseUnreadAskHintsIn } from "./ask-reminder.ts";
 import { enqueueDueAgendaReminders } from "./pm-agenda-reminders.ts";
 import { rollbackRestartMemoryRemindersIn, runMemoryAuditTick, syncPmMemoryAudit, syncRoleMemoryAudit } from "./memory-audit-loop.ts";
 import { createMemoryStore, type MemoryStore } from "../memory/store.ts";
@@ -799,7 +798,6 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       if (ctx.workerExit) write(p => retireInterrupted(ctx, p));
       const recovered = sessions.recoverAfterRestart(turns.recoverAfterRestartIn, (p) => {
         recoverResultReceiptsIn(ctx, p, messages);
-        releaseUnreadAskHintsIn(db);
         rollbackRestartMemoryRemindersIn(db, ctx.now());
         settleEndedWorkersAfterRestartIn({ db, now: ctx.now, messages, turns }, p);
         workers.noticeUnresentShutdownTurnsIn(p, turns);

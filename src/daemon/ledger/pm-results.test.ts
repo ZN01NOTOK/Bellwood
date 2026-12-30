@@ -21,15 +21,9 @@ const take = (...messageIds: number[]) => {
 const status = () => f.ledger.hubCall(f.lin.sessionId, "status", {}).text;
 const end = (workerId: number, turnId: number) => f.ledger.hubCall(f.lin.sessionId, "worker.end", { workerId, turnId });
 
-it("shows just the pending card once and adds nothing to the next ten user messages", () => {
+it("adds nothing to ten user messages with both a pending decision and a result", () => {
   report();
-  const { messageId, item } = f.ledger.hubCall(f.lin.sessionId, "ask", { text: "选择方案", options: ["A", "B"] }).data;
-  const first = post("Start");
-  const suffix = f.ledger.deliverySuffix!(f.lin.sessionId, [first]);
-  expect(suffix.agenda?.askHints).toEqual([messageId]);
-  expect(suffix.agenda?.text).toBe(`【系统】Card #${item!.id} is still waiting ("选择方案"). If this message answers it, handle the answer and run hub ask close ${item!.id}. Otherwise leave it open.`);
-  expect(suffix.text).toBe("");
-  f.pmReplyTo(first, "收到");
+  f.ledger.hubCall(f.lin.sessionId, "ask", { text: "选择方案", options: ["A", "B"] });
   const added = Array.from({ length: 10 }, (_, i) => {
     const id = post(String(i));
     const { prefixes, text } = f.ledger.deliveryOf(f.ledger.getMessage(id)!);

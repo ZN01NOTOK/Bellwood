@@ -471,7 +471,7 @@ fn graph_node_named_search_preserves_stdin_and_fallback() {
             search_env,
             || Ok(b"details".to_vec()),
             |_, _, req| {
-                assert_eq!(req.stdin_utf8.as_deref(), Some("details"));
+                assert_eq!(req.stdin_utf8, Some("details"));
                 Ok((404, Vec::new()))
             },
             (&mut Vec::new(), &mut Vec::new()),

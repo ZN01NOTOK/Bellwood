@@ -60,6 +60,7 @@ export interface AgentApiOptions {
     Ledger,
     | "hubCall"
     | "searchBatches"
+    | "assertSearchAccess"
     | "resolveTerminalHubTarget"
     | "reconcileHubBranches"
     | "sessionRole"
@@ -934,20 +935,15 @@ export function createAgentApi(opts: AgentApiOptions): FastifyInstance {
     const auth = authOf.get(req);
     if (auth === undefined) throw new Error("agent-api: request reached /hub/cli without a session");
     const sock = opts.boundSocketPath?.() ?? "";
-    if (!sock) {
-      return fail(reply, "internal", API_ERRORS.internal.text);
-    }
+    if (!sock) return fail(reply, "internal", API_ERRORS.internal.text);
     const body = req.body as {
-      argv: string[];
-      cwd: string;
-      msystem?: string;
-      exepath?: string;
-      stdinUtf8?: string;
-      stdinInvalidUtf8?: boolean;
+      argv: string[]; cwd: string; msystem?: string; exepath?: string; stdinUtf8?: string; stdinInvalidUtf8?: boolean;
     };
+    let search = false;
     let stdout = "";
     let stderr = "";
     const exitCode = await runHubSafely({
+      onSearch: () => { search = true; },
       argv: body.argv,
       cwd: body.cwd || process.cwd(),
       env: {
@@ -965,6 +961,9 @@ export function createAgentApi(opts: AgentApiOptions): FastifyInstance {
       stdout: { write: (chunk: string) => { stdout += chunk; } },
       stderr: { write: (chunk: string) => { stderr += chunk; } },
     });
+    if (closing.signal.aborted) return shuttingDown(reply);
+    if (tokens.resolve(auth.token) !== auth.sessionId) return fail(reply, "unauthorized", UNAUTHORIZED_MESSAGE);
+    if (search && exitCode === 0) ledger.assertSearchAccess?.(auth.sessionId);
     return reply.code(200).send({ exitCode, stdout, stderr });
   }));
 

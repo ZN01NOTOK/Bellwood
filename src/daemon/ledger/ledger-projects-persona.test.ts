@@ -913,7 +913,7 @@ describe("hubCall 其他命令", () => {
     expect(status.data).toEqual({
       role: "pm",
       turnId: null,
-      workCapabilities: { version: 1, groups: true, taskGraphs: "full", review: true, takeover: false, resourceClaims: false, workerQueue: true, triggerEvents: true, triggerDelivery: true, manualResume: true },
+      workCapabilities: { version: 1, groups: true, taskGraphs: "full", review: true, takeover: false, resourceClaims: false, workerQueue: true, workerSearch: true, triggerEvents: true, triggerDelivery: true, manualResume: true },
       pm: { id: lin.pmId, name: "小林" },
       sessionId: lin.sessionId,
       conversationId: lin.conversationId,

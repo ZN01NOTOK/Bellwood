@@ -141,7 +141,7 @@ export function takeBatchDeliverySuffix<
   else batch.agenda = { messageId, footer: suffix.agenda };
   if (suffix?.memoryReminder === undefined || suffix.memoryReminder.length === 0) delete batch.memoryReminder;
   else batch.memoryReminder = { messageId, owners: suffix.memoryReminder };
-  const priority = batch.source === "system" ? suffix?.priority : undefined;
+  const priority = batch.source === (suffix?.priority?.source ?? "system") ? suffix?.priority : undefined;
   const receipt = suffix?.triggerReminders;
   if (batch.source === "system" && receipt && batch.messageIds.includes(receipt.messageId) && (priority?.required || !receipt.runIds.length)) {
     batch.triggerReminders = receipt;

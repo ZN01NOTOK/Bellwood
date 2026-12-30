@@ -1,3 +1,4 @@
+import { assertOwnerTurn } from "./search-grant.ts";
 import { graphWorkerSql, assertOpen, changeStatus, idleChanges, markLastEnd } from "./group-status.ts";
 import { assertWorkCaller, loadRequest, priorReceipt } from "./work-requests.ts";
 import type { AgentSessionRow } from "../../shared/domain.ts";
@@ -53,7 +54,7 @@ function isGroupStart(a: HubArgs<"worker.start">) {
 }
 
 export function needsStartReceipt(a: HubArgs<"worker.start">) {
-  return isGroupStart(a) || a.requestId !== undefined || a.slot !== undefined;
+  return isGroupStart(a) || a.requestId !== undefined || a.search === true || a.slot !== undefined;
 }
 
 interface ChangePlan {
@@ -165,7 +166,7 @@ export function setGroupIn(w: WorkersCtx, p: Pending, pmId: number, raw: GroupEd
 
 export function prepareWorkStart(w: WorkersCtx, p: Pending, project: ProjectDbRow, args: HubArgs<"worker.start">) {
   const a = parseWorkStart(args);
-  const request = loadRequest(w.db, project.pm_id, "worker.start", { ...args, ...a, confirmStart: undefined });
+  const request = loadRequest(w.db, project.pm_id, "worker.start", { ...args, ...a, confirmStart: undefined, turnId: undefined });
   const included = a.include ?? [];
   if (request.prior) {
     const { worker_id: workerId, group_id: groupId } = request.prior;
@@ -196,9 +197,9 @@ export function prepareWorkStart(w: WorkersCtx, p: Pending, project: ProjectDbRo
 }
 
 function parseWorkStart(args: HubArgs<"worker.start">) {
-  const legacyLabel = args.group !== undefined && (isGroupStart(args) || args.queue === undefined);
+  const legacyLabel = args.group !== undefined && (isGroupStart(args) || (!args.search && args.queue === undefined));
   if (args.node !== undefined || args.graphId !== undefined || legacyLabel) throw fail("invalid", "任务组不能与 --group、--node 或 --graph 同用");
-  if (!isGroupStart(args) && (args.slot !== undefined || args.queue !== undefined || args.review !== undefined) && requestId.safeParse(args.requestId).success) {
+  if (!isGroupStart(args) && (args.search || args.slot !== undefined || args.queue !== undefined || args.review !== undefined) && requestId.safeParse(args.requestId).success) {
     return { requestId: args.requestId! };
   }
   const parsed = groupStartSchema.safeParse(args);
@@ -208,20 +209,21 @@ function parseWorkStart(args: HubArgs<"worker.start">) {
 
 export function inspectWorkStart(
   w: Pick<WorkersCtx, "db" | "persona" | "projects">,
-  guestBlock: (session: AgentSessionRow, command: "group.set") => string | null,
+  guestBlock: (session: AgentSessionRow, command: "group.set", search?: boolean) => string | null,
   sessionId: number, args: HubArgs<"worker.start">,
 ) {
   const { db, persona, projects } = w;
   const caller = persona.pmSession(sessionId);
   if (!caller) throw fail("forbidden", "请在当前项目经理会话中操作");
   assertWorkCaller(db, caller);
-  const reason = guestBlock(caller, "group.set");
+  const reason = guestBlock(caller, "group.set", args.search);
   if (reason) throw fail("forbidden", reason);
   const pmId = caller.pmId;
   const project = requireProject(w, pmId);
   const { requestId, groupId, include } = parseWorkStart(args);
   const replayOnly = !!priorReceipt(db, pmId, requestId);
   if (!replayOnly) {
+    if (args.search) assertOwnerTurn(db, caller, args.turnId);
     if (groupId) assertOpen(db, requireGroup(db, pmId, groupId).id);
     for (const id of include ?? []) requireMember(db, project, id, true);
   }

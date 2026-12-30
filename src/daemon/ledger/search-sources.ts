@@ -18,7 +18,7 @@ export type Document = {
 
 function* chat(db: Db, reader: Reader, state: KeywordWindow, rows: MessageDbRow[], locate: Locate | number) {
   const owner = state.scope === "user";
-  for (const row of searchChatPage(db, rows, reader.pm)) {
+  for (const row of searchChatPage(db, rows, reader.access)) {
     if (row.original) continue;
     const { id, answer } = row;
     if (!owner || row.userText) {
@@ -27,7 +27,7 @@ function* chat(db: Db, reader: Reader, state: KeywordWindow, rows: MessageDbRow[
         hit: { kind: "message", messageId: id, where: row.where, label: row.label, createdAt: row.createdAt, snippet: "" },
       } satisfies Document;
     }
-    if (owner && reader.pm) {
+    if (owner && reader.access !== "side_chat") {
       const words = answer?.by === "unknown" ? answer.words : row.noticeId === id ? row.text : undefined;
       if (words) yield { hint: true as const, text: words };
     }
@@ -43,7 +43,7 @@ function* chat(db: Db, reader: Reader, state: KeywordWindow, rows: MessageDbRow[
 }
 
 function* workers(db: Db, reader: Reader, state: KeywordWindow, ref?: Ref) {
-  for (const w of tasks(db, reader.conversation, state.worker, ref?.worker)) {
+  for (const w of tasks(db, reader.conversation, state.worker, reader.project, ref?.worker)) {
     const base = { kind: "worker" as const, workerId: w.id, title: w.title, status: w.status === "ended" ? "已收工" : "进行中", snippet: "" };
     for (const field of ["title", "task"] as const) {
       yield {
@@ -52,7 +52,7 @@ function* workers(db: Db, reader: Reader, state: KeywordWindow, ref?: Ref) {
       } satisfies Document;
     }
     if (ref?.id === 0) return;
-    for (const msg of workerMessages(db, w.id, reader.pm, state.ceiling, ref?.id)) {
+    for (const msg of workerMessages(db, w.id, reader.access !== "side_chat", state.ceiling, ref?.id)) {
       if (!msg) {
         yield;
         continue;

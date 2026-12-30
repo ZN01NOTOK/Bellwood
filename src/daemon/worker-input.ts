@@ -24,6 +24,7 @@ export const workerSchemas = {
       group: nameField,
       ...groupTarget, include: groupIds,
       confirmStart: nameField,
+      search: { const: true }, turnId: workerIdField,
       role: nameField,
       vendor: { type: "string", minLength: 1, maxLength: MAX_MODEL_CHARS },
       model: { type: "string", minLength: 1 },
@@ -79,6 +80,7 @@ export function checkWorkerInput(command: HubCommand, args: unknown): void {
   const extra = Object.keys(args).find(key => !Object.hasOwn(fields, key));
   if (extra !== undefined) throw new LedgerRequestError("invalid", `参数不对：多了 ${extra}`);
   if (command === "worker.start") {
+    if (Object.hasOwn(args, "turnId") && (args as Record<string, unknown>).search !== true) throw new LedgerRequestError("invalid", "派工轮次仅用于 --search");
     const { confirmStart, groupId, requestId } = args as Record<string, unknown>;
     const error = startConfirmationError(confirmStart, groupId, requestId);
     if (error) throw new LedgerRequestError("invalid", error);

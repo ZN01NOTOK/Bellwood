@@ -1,3 +1,5 @@
+import { assertOwnerTurn } from "../search-grant.ts";
+import { grantSearch } from "../search-cursor.ts";
 import { checkBeforeStart } from "./before-start.ts";
 import { stageResourceWork } from "./manual-resume.ts";
 import { graphSlot } from "./resources.ts";
@@ -12,7 +14,7 @@ import type { HubCallContext } from "../../../shared/ledger.ts";
 import { TAKEOVER_PREDECESSORS_MAX } from "../../../shared/limits.ts";
 import { HUB_COMMAND } from "../../../shared/names.ts";
 import { reviewTakeoverWorkspaceNote } from "../../../shared/review.ts";
-import { vendorLabel, type AgentVendor } from "../../../shared/vendors.ts";
+import { vendorLabel, vendorSpec, type AgentVendor } from "../../../shared/vendors.ts";
 import type { ResolvedWorkerRole } from "../../../shared/worker-roles.ts";
 import { SETUP_RECEIPT_NOTE, buildWorkerFirstMessage } from "../../prompt.ts";
 import { checkReadonlyWorkerSandbox } from "../../driver/kernel-readonly.ts";
@@ -417,7 +419,12 @@ function dispatchIn(
   if (scope && (scope.pmId !== caller.pmId || scope.projectId !== project.id || scope.updatedAt !== project.updated_at ||
       scope.folder !== w.projects.projectCard(project).mainFolder)) throw fail("conflict", "预检期间项目已变化，请核对后再试");
   const dispatchPlan = needsStartReceipt(args) ? prepareWorkStart(w, p, project, args) : undefined;
-  if (dispatchPlan?.replay) return withQueueState(w, dispatchPlan.replay);
+  if (dispatchPlan?.replay) {
+    const replay = withQueueState(w, dispatchPlan.replay);
+    if (args.search) replay.text += "。重放不会重新授予检索权限。";
+    return replay;
+  }
+  if (args.search) assertOwnerTurn(w.db, caller, args.turnId);
   if (scope?.replayOnly) throw fail("conflict", "原回执已不存在，请核对已有 Worker");
   const queueRefusal = args.queue === undefined ? null : queueStartRefusal(w);
   if (queueRefusal !== null) throw fail("invalid", queueRefusal);
@@ -437,6 +444,9 @@ function dispatchIn(
   }
   if (caller.role === "pm" && dispatchPlan?.confirmation) checkBeforeStart(w, p, project, resolvedRole, dispatchPlan.confirmation, args.confirmStart);
   const agent = resolveStartAgent(w, caller, args, bindTarget);
+  if (args.search && agent.readonly && vendorSpec(agent.vendor).capabilities.readonlyHubUnavailable?.some(os => os === (w.options.platform ?? process.platform))) {
+    throw fail("invalid", `${w.options.platform ?? process.platform} 上只读 ${vendorLabel(agent.vendor)} 无法连接本地检索服务，请选可连接的厂商并保留沙箱`);
+  }
   const sandboxRequest = args.noOuterSandbox === true || bindTarget?.noOuterSandbox === true;
   let useDetachedReadonly = false;
   if (!sandboxRequest) {
@@ -498,6 +508,7 @@ function dispatchIn(
   if (protect && sandboxRequest && !(args.slot && observesUnsandboxed())) throw fail("invalid", "受保护启动需要系统沙箱");
   if (protect && agent.readonly) throw fail("invalid", "受保护启动暂不支持只读 Worker 的独立工具探测");
   const { worker, session, dispatch } = protect ? enroll(create, slot, !!sandboxRequest, bindTarget?.stepId) : create();
+  if (args.search) p.after.push(grantSearch(w.ctx, worker, session));
   const start = { worker, session, card, args, agent, brief, space, role: resolvedRole };
   const explicitGroupStart = dispatch ? caller.role === "pm" && args.groupId !== undefined : undefined;
   const queue = args.queue === undefined ? null : queueStartIn(w, p, worker, args.queue, maxTimeMs, explicitGroupStart);
@@ -524,6 +535,7 @@ function dispatchIn(
   if (bindTarget && freshWorktree(space) && context.workspace?.kind === "ok" && context.workspace.hasUncommittedChanges === null) {
     receipt += "未检查主文件夹的未提交改动，新 worktree 只包含已提交的内容。";
   }
+  if (args.search) receipt += "\n已授予本项目历史检索权限，收工、换代、归档或服务重启后失效。";
   if (queue !== null) receipt += `\n${queueStateText(queue, worker.id)}`;
   const finalText = roleReminder === null ? receipt : `${receipt}\n${roleReminder}`;
   const baseWorkerRecord = toWorkerRecord(worker);

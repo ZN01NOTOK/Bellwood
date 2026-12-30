@@ -40,7 +40,8 @@ import type { LedgerTaskGraphs } from "./task-graphs.ts";
 import type { LedgerWorkerRoles } from "./worker-roles.ts";
 import { runRoleHubCommand } from "./hub-role-commands.ts";
 import { runLedgerSearch } from "./search.ts";
-import { holdSearch } from "./search-cursor.ts";
+import { holdSearch, workerSearchGrant } from "./search-cursor.ts";
+import { ownerInput, SEARCH_OWNER_REQUIRED } from "./search-grant.ts";
 import { AUDIT_INSERT, observeSearch, searchConflict } from "./search-proof.ts";
 import type { createLedgerWorkerView } from "./worker-view.ts";
 import type { LedgerWorkers } from "./workers.ts";
@@ -646,11 +647,12 @@ export function createLedgerHubCommands(
     }
   };
 
-  const guestTurnBlockReason = (session: AgentSessionRow, command: HubCommand): string | null => {
+  const guestTurnBlockReason = (session: AgentSessionRow, command: HubCommand, search = false): string | null => {
     const rows = db.all<{ meta: string | null }>(
       "SELECT meta FROM messages INDEXED BY messages_in_flight WHERE session_id = ? AND status IN ('delivered', 'processing') AND sender = 'user' AND meta IS NOT NULL",
       session.id,
     );
+    if (search) return rows.every(row => ownerInput(row.meta)) ? null : SEARCH_OWNER_REQUIRED;
     for (const row of rows) {
       const reason = feishuGuestTurnBlockReason(command, feishuOriginOf({ meta: JSON.parse(row.meta!) as Record<string, unknown> }));
       if (reason !== null) return reason;
@@ -663,18 +665,21 @@ export function createLedgerHubCommands(
       throw fail("forbidden", "这个会话不是项目经理或 Worker 的会话，不能用 hub");
     }
     const sideChat = session.role === "worker" && sideChatKindOfSession(db, session.id) === "side_chat";
-    if (!hubCommandAllowed(session.role, command, sideChat ? "side_chat" : "task")) {
+    const grant = session.role === "worker" && !sideChat && command === "search" ? workerSearchGrant(ctx, session) : undefined;
+    if (!grant && !hubCommandAllowed(session.role, command, sideChat ? "side_chat" : "task")) {
       if (sideChat) throw fail("forbidden", `侧聊分身只有只读权限，不能用 ${commandLine(command)}`);
-      throw fail("forbidden", `Worker 只能用 ${commandLine("status")} 和 ${HUB_CHECKLIST_COMMAND}，不能用 ${commandLine(command)}：要做的事写进汇报，交给项目经理`);
+      if (command === "search") throw fail("forbidden", "此 Worker 没有有效的项目历史检索授权，请由项目经理用 --search 重新派工");
+      throw fail("forbidden", `Worker 只能用 ${commandLine("status")}、${HUB_CHECKLIST_COMMAND} 和已授权的检索，不能用 ${commandLine(command)}：要做的事写进汇报，交给项目经理`);
     }
     checkWorkerInput(command, args);
     if (session.role === "worker" && session.workerId === null) {
       throw fail("forbidden", "这个 Worker 会话没有对应的 Worker，不能用 hub");
     }
-    return { session, sideChat };
+    return { session, sideChat, grant };
   };
 
-  const callerOf = (session: AgentSessionRow, command: HubCommand, args: unknown) => {
+  const callerOf = ({ session, grant }: ReturnType<typeof authorize>, command: HubCommand, args: unknown) => {
+    if (grant) return { ...session, pmId: grant.pm, searchGrant: grant };
     if (session.role === "worker") {
       const owner = db.get<{ pmId: number }>("SELECT pm_id AS pmId FROM workers WHERE id = ?", session.workerId!);
       if (!owner) throw fail("forbidden", "Unknown side chat owner");
@@ -684,7 +689,7 @@ export function createLedgerHubCommands(
     if (caller === null) throw fail("forbidden", "这个会话不是项目经理的会话，不能用 hub");
     const access = command === "worker.start" && needsStartReceipt(args as HubArgs<"worker.start">) ? "group.set"
       : command === "worker.send" && (args as HubArgs<"worker.send">).resume !== undefined ? "resume" : command;
-    const guestBlock = guestTurnBlockReason(session, access);
+    const guestBlock = guestTurnBlockReason(session, access, command === "worker.start" && !!(args as HubArgs<"worker.start">).search);
     if (guestBlock !== null) throw fail("forbidden", guestBlock);
     if (access === "group.set" || access === "ack" || access === "resume") assertWorkCaller(db, caller);
     return caller;
@@ -697,25 +702,21 @@ export function createLedgerHubCommands(
     args: unknown,
     context: HubCallContext,
   ): HubResult<HubCommand> | WorkerStartQueuedResult => {
-    const { session, sideChat } = authorize(input, command, args);
+    const auth = authorize(input, command, args);
+    const { session, sideChat } = auth;
     if (command === "checklist") {
       const request = hubChecklistRequestSchema.safeParse(args);
       if (!request.success) throw fail("invalid", `进度清单参数不对。\n用法：\n${HUB_CHECKLIST_USAGE}`);
       messages.checklist.fromHub(p, session, request.data);
       return { text: "已更新进度清单", data: null };
     }
-    if (session.role === "worker") {
-      if (!sideChat) return workers.status(session);
-      if (command === "status") return workers.sideChats.status(session);
-    }
-    return runHub(p, callerOf(session, command, args), command, args, context);
+    if (session.role === "worker" && command === "status") return sideChat ? workers.sideChats.status(session) : workers.status(session);
+    return runHub(p, callerOf(auth, command, args), command, args, context);
   };
 
+  const searchCaller = (id: SessionId) => callerOf(authorize(getAgentSession(db, id), "search", {}), "search", {});
   const searchBatches = (id: SessionId, args: HubArgs<"search">, signal: AbortSignal) =>
-    runSearchBatches(ctx, id, args, signal, () => {
-      const { session } = authorize(getAgentSession(db, id), "search", args);
-      return callerOf(session, "search", args);
-    });
+    runSearchBatches(ctx, id, args, signal, () => searchCaller(id));
 
   const hubCall = <C extends HubCommand>(sessionId: SessionId, command: C, args: HubArgs<C>, context: HubCallContext = {}): HubResult<C> => {
     const session = getAgentSession(db, sessionId);
@@ -724,6 +725,9 @@ export function createLedgerHubCommands(
         const result = dispatch(p, session, command, args, context);
         const redact = command === "trigger.show" && (result as HubResult<"trigger.show">).data.trigger.event?.check;
         recordHubCall(ctx, sessionId, command, args, true, null, redact ? "[event]" : result.text);
+        if (command === "status" && session?.role === "worker" && workerSearchGrant(ctx, session)) {
+          result.text = `可用 ${HUB_COMMAND} search 查本项目可见历史，参数见 ${HUB_COMMAND} help search\n\n${result.text}`;
+        }
         return result as HubResult<C>;
       });
     } catch (error) {
@@ -745,5 +749,5 @@ export function createLedgerHubCommands(
 
   const inspectDispatch = (id: SessionId, args: HubArgs<"worker.start">) =>
     needsStartReceipt(args) ? inspectWorkStart({ db, persona, projects }, guestTurnBlockReason, id, args) : undefined;
-  return { hubCall, searchBatches, resolveTerminalHubTarget, inspectDispatch };
+  return { hubCall, searchBatches, assertSearchAccess: searchCaller, resolveTerminalHubTarget, inspectDispatch };
 }

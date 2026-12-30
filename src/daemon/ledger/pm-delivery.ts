@@ -1,4 +1,6 @@
 import { pendingResult } from "./pm-results.ts";
+import { HUB_COMMAND } from "../../shared/names.ts";
+import { hasGrantedBrief } from "./search-cursor.ts";
 import { PM_PRIORITY } from "./pm-delivery-class.ts";
 import type { AgendaFooter } from "../../shared/pm-agenda.ts";
 import { pendingGroupReminder } from "./group-status.ts";
@@ -131,10 +133,15 @@ function withQuietUpdates(db: Db, session: number, id: number, footer: AgendaFoo
     : { kind: "quiet", quiet, text: note };
 }
 
+const searchAuthorization = `# Task authorization
+
+${HUB_COMMAND} search is explicitly authorized for this task as an exception to the Worker manual. Search only this project's visible history. Check the original wording and later changes, then cite message IDs in your report. Use ${HUB_COMMAND} status to confirm the grant is still active.`;
+
 export function createPmDelivery(
-  { db, now }: Pick<LedgerContext, "db" | "now">,
+  ctx: LedgerContext,
   options?: { readonly roleMemoryDirOf?: (sessionId: SessionId) => string | null },
 ) {
+  const { db, now } = ctx;
   const deliverySuffix = (sessionId: SessionId, messageIds: readonly MessageId[], preamble?: string): DeliverySuffix => {
     const main = messageIds.at(-1);
     if (main === undefined) return { text: "" };
@@ -146,6 +153,7 @@ export function createPmDelivery(
     const roleMemoryDir = roleMemoryDirLineFor(db, sessionId, messageIds, options?.roleMemoryDirOf);
     return {
       ...notice,
+      ...(hasGrantedBrief(ctx, sessionId, messageIds) && { priority: { source: "user" as const, required: true, text: searchAuthorization } }),
       text: [
         memory?.text ?? "",
         roleMemoryDir ?? "",

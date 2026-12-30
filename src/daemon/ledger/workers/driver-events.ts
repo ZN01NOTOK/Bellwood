@@ -1,3 +1,4 @@
+import { forgetSearch, workerSearchGrant } from "../search-cursor.ts";
 import { continueBranchResult } from "./branch-result.ts";
 import { missingBody, quietDirect, quietReply } from "./natural-return.ts";
 import { markMaintenance, ordinaryWorker } from "../worker-coverage.ts";
@@ -163,6 +164,7 @@ function markBackground(w: WorkersCtx, p: Pending, sessionId: SessionId): void {
 
 export function clearEndedSessionIn(w: WorkersCtx, p: Pending, session: AgentSessionRow): void {
   p.after.push(() => {
+    forgetSearch(w.ctx, session.id);
     w.turnStarts.delete(session.id);
     w.ctx.workerExit?.recheck(session.id);
   });
@@ -308,6 +310,7 @@ export function afterDriverEvent(
     return;
   }
   const event = withoutChecklistInputs(w, input);
+  if (event.type === "session.started" && !workerSearchGrant(w.ctx, session)) p.after.push(() => forgetSearch(w.ctx, session.id));
   if (event.type === "session.started" && !event.resumed && ordinaryWorker(w.db, workerId)) {
     w.db.run("UPDATE messages SET meta=json_set(coalesce(meta,'{}'),'$.naturalReport',json('true')) WHERE dedupe_key=?", `pm:worker:${workerId}:task`);
   }

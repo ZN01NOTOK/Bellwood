@@ -12,9 +12,10 @@ export interface WorkCapabilities {
   takeover?: boolean;
   resourceClaims?: boolean;
   workerQueue?: boolean;
+  workerSearch?: boolean;
 }
 export const WORK_CAPABILITIES = {
-  version: 1, groups: true, taskGraphs: "full", review: true, takeover: false, resourceClaims: false, workerQueue: true,
+  version: 1, groups: true, taskGraphs: "full", review: true, takeover: false, resourceClaims: false, workerQueue: true, workerSearch: true,
 } as const satisfies WorkCapabilities;
 export interface TaskGroup { id: number; name: string; status?: "open" | "closed" }
 export interface IdleGroupChange extends TaskGroup { revision: number; status: "open" | "closed" }

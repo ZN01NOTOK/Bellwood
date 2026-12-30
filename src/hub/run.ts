@@ -19,6 +19,7 @@ export interface HubIo {
   stderr: { write(text: string): unknown };
   timeoutMs?: number;
   stdinIdleMs?: number;
+  onSearch?: () => void;
 }
 
 // Must match the daemon's token charset: Node throws on other characters in request headers.
@@ -84,6 +85,7 @@ export async function runHub(io: HubIo): Promise<number> {
   const request = await invocation.prepare(endpointTarget, token);
   if (typeof request === "number") return request;
   const { body, routePath } = request;
+  if (parsed.command === "search") io.onSearch?.();
   const outcome = await post(endpointTarget, routePath, token, JSON.stringify(body), io.timeoutMs ?? HUB_CLI_TIMEOUT_MS);
   if (outcome.kind === "not-sent") return usageError(io, "请求没发出去：令牌或参数里有不能放进请求的字符");
   if (outcome.kind === "unreachable") {

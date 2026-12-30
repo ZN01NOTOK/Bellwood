@@ -8,7 +8,7 @@ const hub = HUB_COMMAND;
 export const GROUP_PAGE_OPTIONS = { history: { type: "boolean" }, cursor: { type: "string" } } as const;
 
 export const startProtectionFlags = [
-  "review-branch", "expect-commit", "review-local", "review-remote", "review-pr", "takeover", "workspace-revision", "slot",
+  "search", "review-branch", "expect-commit", "review-local", "review-remote", "review-pr", "takeover", "workspace-revision", "slot",
 ] as const;
 
 export type HubEnv = Record<string, string | undefined>;
@@ -70,6 +70,7 @@ export type Options = {
   "max-time"?: string;
   resume?: string;
   readonly?: boolean;
+  search?: boolean;
   caps?: string;
   allow?: string[];
   "no-outer-sandbox"?: boolean;
@@ -176,6 +177,7 @@ export const HUB_ARG_OPTIONS = {
   "max-time": { type: "string" },
   resume: { type: "string" },
   readonly: { type: "boolean" },
+  search: { type: "boolean" },
   caps: { type: "string" },
   allow: { type: "string", multiple: true },
   "no-outer-sandbox": { type: "boolean" },

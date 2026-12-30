@@ -560,7 +560,8 @@ describe("Feishu guest security boundary (new and changed behavior)", () => {
       .map((r) => r.detail)
       .join(" ");
     expect(plan).toMatch(/\bSEARCH messages USING (?:COVERING )?INDEX messages_in_flight\b/u);
-    expect(plan).toContain("messages_in_flight");
+    expect(plan).toMatch(/\bsession_id=\? AND sender=\?/u);
+    expect(db.all<{ name: string }>("PRAGMA index_info(messages_in_flight)").map((row) => row.name)).toEqual(["session_id", "sender"]);
     expect(plan).not.toMatch(/\bSCAN messages\b/u);
 
     expect(resolveFeishuGuestTier("chat_only")).toBe("chat_only");

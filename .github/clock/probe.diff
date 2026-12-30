@@ -1,0 +1,337 @@
+--- a/src/daemon/main.ts
++++ b/src/daemon/main.ts
+@@ -1 +1,2 @@
++import { tick } from "./clock.mjs";
+ import { homedir } from "node:os";
+@@ -3,2 +4,3 @@
+
++tick("importsDone");
+ await runDaemonProcess({ userHome: homedir() });
+--- a/src/daemon/daemon.ts
++++ b/src/daemon/daemon.ts
+@@ -1 +1,2 @@
++import { tick } from "./clock.mjs";
+ // Startup and shutdown order lives only in this file; shutdown unwinds exactly as far as startup got.
+@@ -200,2 +201,3 @@
+ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon> {
++  tick("host");
+   const env = options.env ?? process.env;
+@@ -366,3 +368,5 @@
+     if (proxySummary !== null) log(`${LOG_PREFIX} 已启用出站代理：${proxySummary}`);
++    tick("store");
+     const { db, migration, autoVacuum } = openStore(paths, { sharedAccess: env[ENV_DB_SHARED_ACCESS] === "1" });
++    tick("stored");
+     parts.db = db;
+@@ -403,3 +407,5 @@
+     if (process.platform === "win32") {
++      tick("acl");
+       await initWin32DataDirAcls(stateDir, dataDir, paths.runDir, paths.syncBackupsDir, paths.logsDir, sessionScope.sideChatMemory, env, log);
++      tick("aclDone");
+       log(`${LOG_PREFIX} ${formatWin32MxcLogLine(getWin32MxcSupportStatus(), "startup")}`);
+@@ -510,2 +516,3 @@
+     const capabilityInventory = createCapabilityInventory({ ctx: { userHome: options.userHome ?? homedir(), env } });
++    tick("agent");
+     const agentApi = await startAgentApi({
+@@ -535,2 +542,3 @@
+     });
++    tick("agentDone");
+     parts.agentApi = agentApi;
+@@ -621,3 +629,5 @@
+
++    tick("cleanup");
+     await driver.cleanupStale();
++    tick("cleaned");
+     void sessionScope.sweepStartupOrphans(db).catch((err) => log(`${LOG_PREFIX} 启动清理临时目录失败：${err instanceof Error ? err.message : String(err)}`));
+@@ -629,3 +639,5 @@
+     if (synced.recordedPmIds.length > 0) log(`${LOG_PREFIX} 发现 ${synced.recordedPmIds.length} 个手改过的性格设定文件，已记下修改`);
++    tick("pm");
+     await ensureFirstRunPm({ ledger, models, hasAnyPm: () => db.get("SELECT 1 AS x FROM pms LIMIT 1") !== undefined, defaultModel: env[ENV_DEFAULT_MODEL], log });
++    tick("pmDone");
+
+@@ -742,3 +754,5 @@
+
++    tick("token");
+     const token = loadUiTokenSecurely(paths, log);
++    tick("tokenDone");
+     const staticDir = options.staticDir ?? DEFAULT_STATIC_DIR;
+@@ -779,2 +793,3 @@
+     const meshOptions = options.mesh ?? {};
++    tick("mesh");
+     const mesh = await createMesh({
+@@ -799,2 +814,3 @@
+     });
++    tick("meshDone");
+     parts.mesh = mesh;
+@@ -812,2 +828,3 @@
+     try {
++      tick("admin");
+       parts.admin = await startAdminSocket({
+@@ -842,2 +859,3 @@
+     }
++    tick("adminDone");
+     const routerLocalPort = createLocalTargetPort({
+@@ -994,2 +1012,3 @@
+     }
++    tick("ui");
+     parts.ui = await startUiServer({
+@@ -1031,2 +1050,3 @@
+
++    tick("uiDone");
+     void quota.requestRefresh().catch((err: unknown) => log(`${LOG_PREFIX} 启动刷新额度出错：${err instanceof Error ? err.message : String(err)}`));
+--- a/src/daemon/store/open.ts
++++ b/src/daemon/store/open.ts
+@@ -1 +1,2 @@
++import { tick } from "../clock.mjs";
+ import { mkdirSync } from "node:fs";
+@@ -39,3 +40,5 @@
+   try {
++    tick("migration");
+     const migration = migrate(db, options.migrationsDir ?? DEFAULT_MIGRATIONS_DIR);
++    tick("migrated");
+     const autoVacuum = ensureIncrementalVacuum(db, { backup: migration.backupFile === undefined });
+--- a/src/daemon/store/migrate.ts
++++ b/src/daemon/store/migrate.ts
+@@ -1 +1,2 @@
++import { tick } from "../clock.mjs";
+ // Foreign keys can only be toggled outside a transaction, so each migration runs with them off and foreign_key_check runs before commit. That lets migrations rebuild referenced tables, and it is why this cannot run inside an outer transaction.
+@@ -182,3 +183,5 @@
+   }
++  tick("manifest");
+   const migrations = loadMigrations(dir);
++  tick("manifestDone");
+   const from = userVersion(db);
+@@ -234,2 +237,3 @@
+   for (const { version, file, sql } of pending) {
++    if (version === 89) tick("newSql");
+     const lastCommitted = applied.at(-1) ?? from;
+@@ -263,2 +267,3 @@
+     }
++    if (version === 89) tick("newSqlDone");
+     applied.push(version);
+--- a/src/daemon/first-run-pm.ts
++++ b/src/daemon/first-run-pm.ts
+@@ -1 +1,2 @@
++import { tick } from "./clock.mjs";
+ import type { Pm } from "../shared/domain.ts";
+@@ -29,3 +30,5 @@
+   if (AGENT_VENDORS.some((vendor) => models.availability(vendor) === "unknown")) {
++    tick("pmWait");
+     await waitForProbes(models, options.probeBudgetMs ?? VENDOR_RECHECK_BUDGET_MS, options.log);
++    tick("pmWaitDone");
+   }
+@@ -39,2 +42,3 @@
+   }
++  tick("pmCreate");
+   const { pm } = options.ledger.createPm({
+@@ -46,2 +50,3 @@
+   options.log(`${LOG_PREFIX} 第一次启动，建了项目经理“${pm.name}”（${pm.vendor}）`);
++  tick("pmCreated");
+   return pm;
+--- a/src/daemon/agent-api/server.ts
++++ b/src/daemon/agent-api/server.ts
+@@ -1 +1,2 @@
++import { tick } from "../clock.mjs";
+ import { setImmediate } from "node:timers/promises";
+@@ -985,2 +986,3 @@
+   const app = createAgentApi({ ...opts, boundSocketPath: () => activeSocketPath });
++  tick("agentListen");
+   const socketPath = await listenOnRunSocket(
+@@ -991,2 +993,3 @@
+   );
++  tick("agentListening");
+   activeSocketPath = socketPath;
+--- a/src/daemon/admin/socket.ts
++++ b/src/daemon/admin/socket.ts
+@@ -1 +1,2 @@
++import { tick } from "../clock.mjs";
+ // Local admin socket for terminal tools; it also requires the UI token because agents run as the same OS user and file modes alone cannot stop them.
+@@ -208,3 +209,5 @@
+     try {
++      tick("denyPipe");
+       await opts.secure(socketPath);
++      tick("pipeSecured");
+     } catch (error) {
+--- a/src/daemon/ui-server/server.ts
++++ b/src/daemon/ui-server/server.ts
+@@ -1 +1,2 @@
++import { tick } from "../clock.mjs";
+ import { existsSync } from "node:fs";
+@@ -89,3 +90,5 @@
+   const app = createUiServer(opts);
++  tick("listen");
+   await app.listen({ host: "127.0.0.1", port: opts.port });
++  tick("listening");
+   const addr = app.server.address();
+--- a/src/daemon/ui-server/routes-session.ts
++++ b/src/daemon/ui-server/routes-session.ts
+@@ -1 +1,2 @@
++import { tick } from "../clock.mjs";
+ import { createHash } from "node:crypto";
+@@ -62,2 +63,3 @@
+   routes.get(API_PATHS.authStatus, async (req): Promise<DesktopAuthStatusResponse> => {
++    tick("status");
+     const identity = contextOf(c, req)?.identity;
+--- a/test/mock-llm/supervisor-client.ts
++++ b/test/mock-llm/supervisor-client.ts
+@@ -1 +1,4 @@
++import { TestRunner } from "vitest";
++import { appendFileSync } from "node:fs";
++let launch = 0;
+ // Invariant: drives the real compiled fusa-supervisor runner example with SHA-256 runtime manifests and strict graceful shutdown checks.
+@@ -173,2 +176,11 @@ export async function spawnSupervisedDaemon(options: {
+
++  const id = TestRunner.getCurrentTest()!.id;
++  if (!/^-?[0-9_]+$/.test(id)) throw new Error("Unexpected test id");
++  const prefix = join(process.env.BW_CLOCK!, id + "." + (++launch));
++  delete childEnv.BW_CLOCK;
++  childEnv.BW_TICK = prefix;
++  const stamp = (phase: string) => {
++    try { appendFileSync(prefix + ".client", Date.now() + " " + phase + "\n"); } catch {}
++  };
++  stamp("runner");
+   const child: ChildProcess = spawn(runnerPath, args, {
+@@ -209,2 +221,3 @@ export async function spawnSupervisedDaemon(options: {
+   const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
++    child.once("exit", (code) => stamp(code === null ? "signal" : "exit=" + code));
+     child.once("exit", (code, signal) => resolve({ code, signal }));
+@@ -232,2 +245,3 @@ export async function spawnSupervisedDaemon(options: {
+           lineListeners.delete(onLine);
++          stamp("ready");
+           resolve({
+@@ -258,2 +272,3 @@ export async function spawnSupervisedDaemon(options: {
+   }).catch(async (error: unknown) => {
++    stamp("rejected");
+     if (child.exitCode === null && child.signalCode === null) {
+--- a/apps/windows/crates/fusa-supervisor/examples/supervisor-runner.rs
++++ b/apps/windows/crates/fusa-supervisor/examples/supervisor-runner.rs
+@@ -78,2 +78,3 @@ fn emit_json_stdout(value: &impl Serialize) -> Result<(), String> {
+ fn emit_error_stderr(code: &str, message: impl Into<String>) {
++    tick(code);
+     let payload = ErrorEvent {
+@@ -241,2 +242,3 @@ fn wait_for_shutdown_command() {
+ fn run(args: RunnerArgs) -> Result<(), (&'static str, String)> {
++    tick("integrityStart");
+     fs::create_dir_all(&args.app_data_dir)
+@@ -273,2 +275,3 @@ fn run(args: RunnerArgs) -> Result<(), (&'static str, String)> {
+
++    tick("integrityDone");
+     let snap = match supervisor.ensure_running() {
+@@ -308,2 +311,3 @@ fn run(args: RunnerArgs) -> Result<(), (&'static str, String)> {
+
++    tick("health");
+     if let Err(msg) = verify_health_endpoints(port, &session_cookie, &contract, &instance_id) {
+@@ -313,2 +317,3 @@ fn run(args: RunnerArgs) -> Result<(), (&'static str, String)> {
+
++    tick("healthy");
+     let ui_token = match read_ui_token_plain(&args.hub_home_dir) {
+@@ -359,2 +364,12 @@ fn run(args: RunnerArgs) -> Result<(), (&'static str, String)> {
+
++fn tick(phase: &str) {
++    use fusa_supervisor::supervisor::Clock;
++    if let Some(mut p) = std::env::var_os("BW_TICK") {
++        p.push(".runner");
++        if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(p) {
++            let _ = writeln!(file, "{} {phase}", SystemClock.now_epoch_ms());
++        }
++    }
++}
++
+ fn main() -> ExitCode {
+--- a/apps/windows/crates/fusa-supervisor/src/probe.rs
++++ b/apps/windows/crates/fusa-supervisor/src/probe.rs
+@@ -356,4 +356,9 @@ impl UreqHostHttpClient {
+
++thread_local! {
++    pub(crate) static PROBE_ERROR: std::cell::Cell<&'static str> = const { std::cell::Cell::new("unreachable") };
++}
++
+ impl HostHttpClient for UreqHostHttpClient {
+     fn probe_status(&self, port: u16, contract: &DesktopContract) -> ProbeOutcome {
++        PROBE_ERROR.set("unreachable");
+         let agent = Self::build_agent(contract.probe_timeout());
+@@ -368,2 +373,13 @@ impl HostHttpClient for UreqHostHttpClient {
+             Err(err) => {
++                PROBE_ERROR.set(match &err {
++                    ureq::Error::Timeout(_) => "requestTimeout",
++                    ureq::Error::ConnectionFailed => "connectFailed",
++                    ureq::Error::Io(e) => match e.kind() {
++                        std::io::ErrorKind::ConnectionRefused => "refused",
++                        std::io::ErrorKind::TimedOut => "ioTimeout",
++                        std::io::ErrorKind::ConnectionReset => "reset",
++                        _ => "requestIo",
++                    },
++                    _ => "requestOther",
++                });
+                 return ProbeOutcome::Failed(ProbeFailureKind::Unreachable {
+@@ -386,2 +402,6 @@ impl HostHttpClient for UreqHostHttpClient {
+         {
++            PROBE_ERROR.set(match err.kind() {
++                std::io::ErrorKind::TimedOut => "bodyTimeout",
++                _ => "bodyRead",
++            });
+             return ProbeOutcome::Failed(ProbeFailureKind::Unreachable {
+--- a/apps/windows/crates/fusa-supervisor/src/supervisor.rs
++++ b/apps/windows/crates/fusa-supervisor/src/supervisor.rs
+@@ -1188,2 +1188,17 @@ where
+
++        let mut out = std::env::var_os("BW_TICK").and_then(|mut p| {
++            p.push(".probe");
++            std::fs::OpenOptions::new().create(true).append(true).open(p).ok()
++                .map(|file| std::io::BufWriter::with_capacity(32768, file))
++        });
++        let mut mark = |at: u64, phase: &str| {
++            if let Some(file) = out.as_mut() {
++                use std::io::Write as _;
++                let _ = writeln!(file, "{at} {phase}");
++                if matches!(phase, "timeout" | "verified" | "conflict") {
++                    let _ = file.flush();
++                }
++            }
++        };
++        mark(self.clock.now_epoch_ms(), "preflight");
+         match self.http_client.probe_status(self.port, &self.contract) {
+@@ -1269,2 +1284,3 @@ where
+
++        mark(self.clock.now_epoch_ms(), "spawn");
+         let process_handle = match self.runtime.spawn_owned_daemon(
+@@ -1313,2 +1329,3 @@ where
+         let poll_dur = self.contract.poll_interval();
++        mark(start_ms, "budget");
+         let mut saw_process = false;
+@@ -1325,2 +1342,3 @@ where
+             let elapsed_ms = self.clock.now_epoch_ms().saturating_sub(start_ms);
++            mark(start_ms + elapsed_ms, "poll");
+             self.update_state_and_notify(|g| {
+@@ -1351,4 +1369,6 @@ where
+
++            mark(self.clock.now_epoch_ms(), "probe");
+             match self.http_client.probe_status(self.port, &self.contract) {
+                 ProbeOutcome::Verified(identity) => {
++                    mark(self.clock.now_epoch_ms(), "verified");
+                     self.update_state_and_notify(|g| {
+@@ -1378,2 +1398,3 @@ where
+
++                    mark(self.clock.now_epoch_ms(), "exchange");
+                     let cookie = match self.http_client.exchange_session_cookie(
+@@ -1400,2 +1421,3 @@ where
+
++                    mark(self.clock.now_epoch_ms(), "exchanged");
+                     let latest_status = self
+@@ -1424,2 +1446,3 @@ where
+                     ));
++                    mark(self.clock.now_epoch_ms(), "running");
+                     return Ok(snap);
+@@ -1427,2 +1450,3 @@ where
+                 ProbeOutcome::Failed(failure) if failure.is_port_conflict() => {
++                    mark(self.clock.now_epoch_ms(), "conflict");
+                     let detail = failure.describe_for_port(self.port);
+@@ -1447,2 +1471,5 @@ where
+                 }
++                ProbeOutcome::Failed(crate::probe::ProbeFailureKind::Unreachable { .. }) => {
++                    mark(self.clock.now_epoch_ms(), crate::probe::PROBE_ERROR.get());
++                }
+                 ProbeOutcome::Failed(_) => {}
+@@ -1477,2 +1504,3 @@ where
+             if elapsed_ms >= budget_ms {
++                mark(self.clock.now_epoch_ms(), "timeout");
+                 let orphan = self.inner.lock().unwrap().owned.take();

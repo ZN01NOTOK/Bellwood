@@ -129,7 +129,7 @@ export interface WrittenTriggerReminders {
 
 export interface DeliverySuffix {
   triggerReminders?: WrittenTriggerReminders;
-  priority?: { text: string; required: boolean };
+  priority?: { text: string; required: boolean; source?: MessageSource };
   text: string;
   agenda?: WrittenAgendaFooter;
   memoryReminder?: readonly DeliveredMemoryReminderOwner[];

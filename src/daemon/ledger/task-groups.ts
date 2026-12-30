@@ -209,14 +209,14 @@ function parseWorkStart(args: HubArgs<"worker.start">) {
 
 export function inspectWorkStart(
   w: Pick<WorkersCtx, "db" | "persona" | "projects">,
-  guestBlock: (session: AgentSessionRow, command: "group.set") => string | null,
+  guestBlock: (session: AgentSessionRow, command: "group.set", search?: boolean) => string | null,
   sessionId: number, args: HubArgs<"worker.start">,
 ) {
   const { db, persona, projects } = w;
   const caller = persona.pmSession(sessionId);
   if (!caller) throw fail("forbidden", "请在当前项目经理会话中操作");
   assertWorkCaller(db, caller);
-  const reason = guestBlock(caller, "group.set");
+  const reason = guestBlock(caller, "group.set", args.search);
   if (reason) throw fail("forbidden", reason);
   const pmId = caller.pmId;
   const project = requireProject(w, pmId);

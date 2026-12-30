@@ -41,6 +41,7 @@ import type { LedgerWorkerRoles } from "./worker-roles.ts";
 import { runRoleHubCommand } from "./hub-role-commands.ts";
 import { runLedgerSearch } from "./search.ts";
 import { holdSearch, workerSearchGrant } from "./search-cursor.ts";
+import { ownerInput, SEARCH_OWNER_REQUIRED } from "./search-grant.ts";
 import { AUDIT_INSERT, observeSearch, searchConflict } from "./search-proof.ts";
 import type { createLedgerWorkerView } from "./worker-view.ts";
 import type { LedgerWorkers } from "./workers.ts";
@@ -646,11 +647,12 @@ export function createLedgerHubCommands(
     }
   };
 
-  const guestTurnBlockReason = (session: AgentSessionRow, command: HubCommand): string | null => {
+  const guestTurnBlockReason = (session: AgentSessionRow, command: HubCommand, search = false): string | null => {
     const rows = db.all<{ meta: string | null }>(
       "SELECT meta FROM messages INDEXED BY messages_in_flight WHERE session_id = ? AND status IN ('delivered', 'processing') AND sender = 'user' AND meta IS NOT NULL",
       session.id,
     );
+    if (search) return rows.every(row => ownerInput(row.meta)) ? null : SEARCH_OWNER_REQUIRED;
     for (const row of rows) {
       const reason = feishuGuestTurnBlockReason(command, feishuOriginOf({ meta: JSON.parse(row.meta!) as Record<string, unknown> }));
       if (reason !== null) return reason;
@@ -687,7 +689,7 @@ export function createLedgerHubCommands(
     if (caller === null) throw fail("forbidden", "这个会话不是项目经理的会话，不能用 hub");
     const access = command === "worker.start" && needsStartReceipt(args as HubArgs<"worker.start">) ? "group.set"
       : command === "worker.send" && (args as HubArgs<"worker.send">).resume !== undefined ? "resume" : command;
-    const guestBlock = guestTurnBlockReason(session, access);
+    const guestBlock = guestTurnBlockReason(session, access, command === "worker.start" && !!(args as HubArgs<"worker.start">).search);
     if (guestBlock !== null) throw fail("forbidden", guestBlock);
     if (access === "group.set" || access === "ack" || access === "resume") assertWorkCaller(db, caller);
     return caller;

@@ -1,5 +1,6 @@
 import type { AgentSessionRow } from "../../shared/domain.ts";
 import type { WorkerDbRow } from "./rows.ts";
+import { getAgentSession } from "../store/session-store.ts";
 import { clearIndex } from "./search-index.ts";
 import { LRUCache } from "lru-cache";
 import { createHash, randomBytes } from "node:crypto";
@@ -143,4 +144,16 @@ export function workerSearchGrant(ctx: LedgerContext, session: AgentSessionRow) 
     return;
   }
   return grant;
+}
+
+export function hasGrantedBrief(ctx: LedgerContext, id: number, messageIds: readonly number[]) {
+  if (!caches.get(ctx)?.grants.has(id)) return false;
+  const session = getAgentSession(ctx.db, id);
+  if (session?.role !== "worker" || !workerSearchGrant(ctx, session)) return false;
+  // Resuming a cancelled, unread brief sends a new copy with a different dedupe key.
+  const first = ctx.db.get<{ id: number }>(
+    `SELECT id FROM messages WHERE conversation_id=? AND session_id=? AND worker_id=?
+       AND sender='pm' AND status!='cancelled' ORDER BY id LIMIT 1`,
+    session.conversationId, id, session.workerId);
+  return first !== undefined && messageIds.includes(first.id);
 }

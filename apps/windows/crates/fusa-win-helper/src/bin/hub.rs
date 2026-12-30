@@ -381,6 +381,45 @@ fn resolve_direct_pipe_token(
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
+fn is_search_invocation(args: &[String]) -> bool {
+    let mut tokens = args.iter().map(String::as_str);
+    while let Some(token) = tokens.next() {
+        if token == "--" {
+            return tokens.next() == Some("search");
+        }
+        // A boolean flag from another command must never consume that command as its value.
+        let flag = token.split_once('=').map_or(token, |(name, _)| name);
+        if !matches!(
+            flag,
+            "--scope" | "--limit" | "--at" | "--around" | "--after" | "--cursor"
+        ) {
+            return token == "search";
+        }
+        if flag == token && tokens.next().is_none_or(|value| value.starts_with("--")) {
+            return false;
+        }
+    }
+    false
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn response_failure(
+    search: bool,
+    failure: DirectPipeFailure,
+    stderr: &mut impl Write,
+) -> DirectPipeOutcome {
+    if !search {
+        return DirectPipeOutcome::Fallback(failure);
+    }
+    let _ = writeln!(
+        stderr,
+        "搜索请求可能已经执行，但未收到有效回应。请升级或重启匹配版本的服务，未自动重发。"
+    );
+    let _ = stderr.flush();
+    DirectPipeOutcome::Exit(3)
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
 fn try_direct_pipe_with<Out: Write, ErrOut: Write>(
     args: &[String],
     cwd: &str,
@@ -394,7 +433,13 @@ fn try_direct_pipe_with<Out: Write, ErrOut: Write>(
     io_out: (&mut Out, &mut ErrOut),
 ) -> DirectPipeOutcome {
     let (stdout, stderr) = io_out;
-    if is_help_invocation(args) {
+    let search = is_search_invocation(args);
+    let search_help = search
+        && args
+            .iter()
+            .take_while(|arg| *arg != "--")
+            .any(|arg| arg == "--help" || arg == "-h");
+    if is_help_invocation(args) || search_help {
         return DirectPipeOutcome::Fallback(DirectPipeFailure::SkippedHelp);
     }
     let sock = match get_env("HUB_SOCK") {
@@ -426,7 +471,7 @@ fn try_direct_pipe_with<Out: Write, ErrOut: Write>(
         Err(failure) => return DirectPipeOutcome::Fallback(failure),
     };
 
-    let wants_stdin = args.iter().any(|a| a == "--stdin");
+    let wants_stdin = !search && args.iter().any(|a| a == "--stdin");
     let mut stdin_utf8: Option<String> = None;
     let mut stdin_invalid_utf8 = false;
     if wants_stdin {
@@ -464,12 +509,19 @@ fn try_direct_pipe_with<Out: Write, ErrOut: Write>(
             let _ = stderr.flush();
             return DirectPipeOutcome::Exit(1);
         }
+        Err(failure @ DirectPipeFailure::PipeHttpIo { .. }) => {
+            return response_failure(search, failure, stderr);
+        }
         Err(failure) => return DirectPipeOutcome::Fallback(failure),
     };
     if status == 404 {
-        return DirectPipeOutcome::Fallback(DirectPipeFailure::HttpNotFound404 {
-            endpoint: endpoint_label,
-        });
+        return response_failure(
+            search,
+            DirectPipeFailure::HttpNotFound404 {
+                endpoint: endpoint_label,
+            },
+            stderr,
+        );
     }
     match serde_json::from_slice::<HubCliPipeResponse>(&body) {
         Ok(parsed) => {
@@ -503,11 +555,15 @@ fn try_direct_pipe_with<Out: Write, ErrOut: Write>(
                     }
                 }
             }
-            DirectPipeOutcome::Fallback(DirectPipeFailure::UnexpectedHttpResponse {
-                endpoint: endpoint_label,
-                status,
-                detail: parse_err.to_string(),
-            })
+            response_failure(
+                search,
+                DirectPipeFailure::UnexpectedHttpResponse {
+                    endpoint: endpoint_label,
+                    status,
+                    detail: parse_err.to_string(),
+                },
+                stderr,
+            )
         }
     }
 }

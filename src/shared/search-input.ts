@@ -1,5 +1,6 @@
-import { SEARCH_SCOPES } from "./hub.ts";
 import { HUB_SEARCH_CURSOR_LENGTH } from "./limits.ts";
+
+export const SEARCH_SCOPES = ["all", "user", "chat", "workers"] as const;
 
 const id = { type: "integer", minimum: 1 };
 const limit = { type: "integer" };

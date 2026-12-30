@@ -1,4 +1,4 @@
-import { runHubSafely } from "./cli.ts";
+import { runHubSafely } from "./run.ts";
 
 process.exitCode = await runHubSafely({
   argv: process.argv.slice(2),

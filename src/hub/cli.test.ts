@@ -5,7 +5,7 @@ import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Readable } from "node:stream";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   AGENT_VENDORS,
@@ -118,6 +118,40 @@ describe("hub cli", () => {
     });
 
   const stdinOf = (text: string) => Readable.from([Buffer.from(text, "utf8")]);
+
+  it("loads the registry for offline help but keeps ordinary search independent of other commands", async () => {
+    const trace = join(dir, "trace.mjs");
+    writeFileSync(trace, `
+      import { registerHooks } from "node:module";
+      registerHooks({ load(url, context, next) {
+        if (["/hub/registry.ts", "/hub/parse.ts", "/shared/memory-audit.ts", "/shared/worker-protection.ts", "/shared/vendors.ts"].some(path => url.endsWith(path))) {
+          console.error(url);
+        }
+        return next(url, context);
+      } });
+    `);
+    const args = ["--import", pathToFileURL(trace).href, HUB_MAIN, "search"];
+    const help = await run(process.execPath, [...args, "term", "-h"], {});
+    expect(help.status).toBe(0);
+    expect(help.stderr).toContain("/hub/registry.ts");
+    const search = await run(process.execPath, [...args, "--", "--help"], env);
+    expect(search.stderr).toBe("");
+    expect(search.status).toBe(0);
+    expect(ledger.calls).toEqual([{ sessionId: 42, command: "search", args: { keywords: ["--help"] } }]);
+  });
+
+  it("never repeats a search when the service loses the response after handling it", async () => {
+    let requests = 0;
+    running.app.server.prependListener("request", (_req, res) => {
+      requests++;
+      res.end = () => res.destroy();
+    });
+    const result = await run(process.execPath, [HUB_MAIN, "search", "term"], env);
+    expect(result.status).toBe(HUB_EXIT.unreachable);
+    expect(result.stderr).toContain("可能已经执行");
+    expect(requests).toBe(1);
+    expect(ledger.calls).toEqual([{ sessionId: 42, command: "search", args: { keywords: ["term"] } }]);
+  });
 
   it("sends checklist titles as positional text and rejects invalid positions locally", async () => {
     ledger.defaultRole = "worker";
@@ -428,6 +462,7 @@ describe("hub cli", () => {
       [["worker", "show", "3", "--report"], "worker.show", { workerId: 3, report: "latest" }],
       [["worker", "show", "3", "--report", "2"], "worker.show", { workerId: 3, report: 2 }],
       [["search", "登录", "Bug"], "search", { keywords: ["登录", "Bug"] }],
+      [["--scope", "user", "search", "term"], "search", { keywords: ["term"], scope: "user" }],
       [["search", "x", "--limit", "100"], "search", { keywords: ["x"], limit: 100 }],
       [["search", "x", "--scope", "user", "--limit", "5"], "search", { keywords: ["x"], scope: "user", limit: 5 }],
       [["search", "--at", "42"], "search", { at: 42 }],

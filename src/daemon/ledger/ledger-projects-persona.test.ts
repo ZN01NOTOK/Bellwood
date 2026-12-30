@@ -10,6 +10,7 @@ import type { HubArgs, HubCommand } from "../../shared/hub.ts";
 import { LedgerRequestError } from "../../shared/ledger.ts";
 import type { LedgerErrorCode } from "../../shared/ledger.ts";
 import {
+  HANDOVER_TOKEN_THRESHOLD,
   HUB_CALL_FIELD_MAX_BYTES,
   MAX_NAME_CHARS,
   MAX_PERSONA_BYTES,
@@ -1022,6 +1023,7 @@ describe("getLaunchContext", () => {
     hub(lin.sessionId, "project.attach", { folder: extra });
     expect(ledger.getLaunchContext(lin.sessionId)).toEqual({
       sessionId: lin.sessionId,
+      handoverAt: HANDOVER_TOKEN_THRESHOLD,
       role: "pm",
       conversationId: lin.conversationId,
       pm: { id: lin.pmId, name: "小林", vendor: "claude", persona: "小林的习惯", personaRevision: 0 },

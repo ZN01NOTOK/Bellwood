@@ -637,7 +637,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     reconcileWorkerGraph: (workerId) => branches.reconcileWorkerGraph(workerId),
     log: options.log,
   });
-  const loadedSkills = createLedgerLoadedSkills(ctx, options.skillFiles ?? createSkillFiles({ launchDir: files.launchDir, userHome }));
+  const loadedSkills = createLedgerLoadedSkills(ctx, options.skillFiles ?? createSkillFiles({ launchDir: files.launchDir, userHome }), effectiveLaunchDir);
   const handover = createLedgerHandover(ctx, sessions, messages, persona, loadedSkills, {
     findTranscript: options.findTranscript, autoRenew: options.autoRenew, log: options.log,
     onHandoverClaimable: options.onHandoverClaimable, onHandoverAbort: options.onHandoverAbort,

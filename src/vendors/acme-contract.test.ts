@@ -82,6 +82,7 @@ describe("名单加一项 acme，公共代码就认得它", () => {
     const prompt = systemPromptOf(projectContext(), "/nonexistent/acme-contract");
     expect(prompt).toContain("`acme_spawn`");
     expect(prompt).toContain("Acme Rocket");
+    expect(prompt).toMatch(/Don't use .*Acme Rocket.*subagent tools .*`acme_spawn`.*launch agents with .*`acme`/);
     expect(prompt).not.toContain("`acme`（Acme Rocket");
     // 不能放后台叫醒自己（backgroundWake: false）的 Worker：一条命令等到底
     expect(systemPromptOf({ ...workerContext(), vendor: acme }, "/nonexistent/acme-contract")).toContain("长命令一条等到底");

@@ -110,3 +110,63 @@ it("warns on serial pre-start status filters and leaves verified reviews alone",
   const review = { kind: "review-result", status: "problem" } as const;
   expect(f.hub("trigger.add", { name: "Review", body: "Check", event: review }).text).not.toContain("omit --status");
 });
+
+function deliver(...messageIds: number[]) {
+  const notice = footer(...messageIds);
+  f.ledger.applyDriverEvent(f.pm.sessionId, {
+    type: "message.delivered", messageIds, at: f.now(),
+    ...(notice && { agenda: { messageId: messageIds.at(-1)!, footer: notice } }),
+  });
+  return notice?.askHints;
+}
+
+it("reclaims only the unread batch, even across handover", () => {
+  const consumed = f.hub("ask", { text: "First?" }).data.messageId;
+  const first = post("Opening");
+  expect(deliver(first)).toEqual([consumed]);
+  f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.processing", messageIds: [first], at: f.now() });
+  const pending = f.hub("ask", { text: "Second?" }).data.messageId;
+  const a = post("Follow-up");
+  const b = post("Another");
+  expect(deliver(a, b)).toEqual([pending]);
+  f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.cancelled", reason: "stop", messageIds: [first, a, b], at: f.now() });
+  f.ledger.applyDriverEvent(f.pm.sessionId, { type: "turn.ended", ok: false, interrupted: true, messageIds: [first], durationMs: 1, at: f.now() });
+  expect([first, a, b].map(id => f.ledger.getMessage(id)?.status)).toEqual(["stopped", "cancelled", "cancelled"]);
+  const { handoverId } = f.ledger.renewSession(f.pm.pm.id);
+  f.ledger.claimHandover();
+  f.ledger.handoverForked(handoverId, { kind: "native", ref: { forker: "claude", handle: { forkId: "test" } } });
+  f.ledger.handoverWritten(handoverId, { text: "Continue", usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, context: 0 } });
+  const fresh = post("Continue");
+  const next = f.ledger.getMessage(fresh)!.sessionId!;
+  expect(next).not.toBe(f.pm.sessionId);
+  expect(f.ledger.deliverySuffix!(next, [fresh]).agenda?.askHints).toEqual([pending]);
+});
+
+it("does not lose a cancelled reminder on a mixed-source retry or release a newer receipt", () => {
+  const card = f.hub("ask", { text: "Retry?" }).data.messageId;
+  const id = post("First");
+  expect(deliver(id)).toEqual([card]);
+  f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.requeued", messageIds: [id], at: f.now() });
+  const guest = post("Guest");
+  f.db.run("UPDATE messages SET meta=? WHERE id=?", JSON.stringify({ origin: { ...owner, role: "guest" } }), guest);
+  expect(deliver(id, guest)).toBeUndefined();
+  f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.cancelled", reason: "stop", messageIds: [id, guest], at: f.now() });
+  const retry = post("Retry");
+  expect(deliver(retry)).toEqual([card]);
+  f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.cancelled", reason: "stop", messageIds: [id], at: f.now() });
+  expect(footer(post("Later"))?.askHints).toBeUndefined();
+});
+
+it("rechecks a receipt after a requeued input was consumed without its original reminder", () => {
+  const card = f.hub("ask", { text: "Retry?" }).data.messageId;
+  const id = post("First");
+  expect(deliver(id)).toEqual([card]);
+  f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.requeued", messageIds: [id], at: f.now() });
+  const guest = post("Guest");
+  f.db.run("UPDATE messages SET meta=? WHERE id=?", JSON.stringify({ origin: { ...owner, role: "guest" } }), guest);
+  const messageIds = [id, guest];
+  expect(deliver(...messageIds)).toBeUndefined();
+  f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.processing", messageIds, at: f.now() });
+  f.ledger.applyDriverEvent(f.pm.sessionId, { type: "turn.ended", ok: true, interrupted: false, messageIds, durationMs: 1, at: f.now() });
+  expect(footer(post("Next owner input"))?.askHints).toEqual([card]);
+});

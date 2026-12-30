@@ -3462,6 +3462,7 @@ Run \`hub\` directly in the terminal. Leave environment variables out of command
   - /work/foo-docs
 - Memory folder — /data/state/pm-memory/1. Resolve unprefixed memory references here, \`shared:\` under the shared reference folder \`shared/\`, and \`repo:\` from the working directory.
 - Apply 【用户指定：…】 flags to every Worker you send for that message only. Choose unspecified settings yourself.
+- Don't use Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code subagent tools (\`Agent\`, \`Task\`, \`invoke_subagent\`, \`spawn_agent\`, \`subagent\`, \`subagent_fork\`) or launch agents with \`claude\`, \`agy\`, \`codex\`, \`pi\`, \`dsh\`, \`cursor-agent\`, \`opencode\`, \`kimi\`.
 - Verify uploads against the attachment records. A lone [Image: original …] size hint without a record is a tool hint.
 
 ## Standing memory
@@ -3610,6 +3611,7 @@ Run \`hub\` directly in the terminal. Leave environment variables out of command
   - /work/foo-docs
 - Memory folder — /data/state/pm-memory/1. Resolve unprefixed memory references here, \`shared:\` under the shared reference folder \`shared/\`, and \`repo:\` from the working directory.
 - Apply 【用户指定：…】 flags to every Worker you send for that message only. Choose unspecified settings yourself.
+- Don't use Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code subagent tools (\`Agent\`, \`Task\`, \`invoke_subagent\`, \`spawn_agent\`, \`subagent\`, \`subagent_fork\`) or launch agents with \`claude\`, \`agy\`, \`codex\`, \`pi\`, \`dsh\`, \`cursor-agent\`, \`opencode\`, \`kimi\`.
 - Verify uploads against the attachment records. A lone [Image: original …] size hint without a record is a tool hint.
 
 ## Standing memory
@@ -3758,6 +3760,7 @@ Run \`hub\` directly in the terminal. Leave environment variables out of command
   - /work/foo-docs
 - Memory folder — /data/state/pm-memory/1. Resolve unprefixed memory references here, \`shared:\` under the shared reference folder \`shared/\`, and \`repo:\` from the working directory.
 - Apply 【用户指定：…】 flags to every Worker you send for that message only. Choose unspecified settings yourself.
+- Don't use Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code subagent tools (\`Agent\`, \`Task\`, \`invoke_subagent\`, \`spawn_agent\`, \`subagent\`, \`subagent_fork\`) or launch agents with \`claude\`, \`agy\`, \`codex\`, \`pi\`, \`dsh\`, \`cursor-agent\`, \`opencode\`, \`kimi\`.
 - Verify uploads against the attachment records. A lone [Image: original …] size hint without a record is a tool hint.
 
 ## Standing memory
@@ -3906,6 +3909,7 @@ Run \`hub\` directly in the terminal. Leave environment variables out of command
   - /work/foo-docs
 - Memory folder — /data/state/pm-memory/1. Resolve unprefixed memory references here, \`shared:\` under the shared reference folder \`shared/\`, and \`repo:\` from the working directory.
 - Apply 【用户指定：…】 flags to every Worker you send for that message only. Choose unspecified settings yourself.
+- Don't use Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code subagent tools (\`Agent\`, \`Task\`, \`invoke_subagent\`, \`spawn_agent\`, \`subagent\`, \`subagent_fork\`) or launch agents with \`claude\`, \`agy\`, \`codex\`, \`pi\`, \`dsh\`, \`cursor-agent\`, \`opencode\`, \`kimi\`.
 - Verify uploads against the attachment records. A lone [Image: original …] size hint without a record is a tool hint.
 
 ## Standing memory
@@ -4054,6 +4058,7 @@ Run \`hub\` directly in the terminal. Leave environment variables out of command
   - /work/foo-docs
 - Memory folder — /data/state/pm-memory/1. Resolve unprefixed memory references here, \`shared:\` under the shared reference folder \`shared/\`, and \`repo:\` from the working directory.
 - Apply 【用户指定：…】 flags to every Worker you send for that message only. Choose unspecified settings yourself.
+- Don't use Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code subagent tools (\`Agent\`, \`Task\`, \`invoke_subagent\`, \`spawn_agent\`, \`subagent\`, \`subagent_fork\`) or launch agents with \`claude\`, \`agy\`, \`codex\`, \`pi\`, \`dsh\`, \`cursor-agent\`, \`opencode\`, \`kimi\`.
 - Verify uploads against the attachment records. A lone [Image: original …] size hint without a record is a tool hint.
 
 ## Standing memory
@@ -4202,6 +4207,7 @@ Run \`hub\` directly in the terminal. Leave environment variables out of command
   - /work/foo-docs
 - Memory folder — /data/state/pm-memory/1. Resolve unprefixed memory references here, \`shared:\` under the shared reference folder \`shared/\`, and \`repo:\` from the working directory.
 - Apply 【用户指定：…】 flags to every Worker you send for that message only. Choose unspecified settings yourself.
+- Don't use Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code subagent tools (\`Agent\`, \`Task\`, \`invoke_subagent\`, \`spawn_agent\`, \`subagent\`, \`subagent_fork\`) or launch agents with \`claude\`, \`agy\`, \`codex\`, \`pi\`, \`dsh\`, \`cursor-agent\`, \`opencode\`, \`kimi\`.
 - Verify uploads against the attachment records. A lone [Image: original …] size hint without a record is a tool hint.
 
 ## Standing memory
@@ -4350,6 +4356,7 @@ Run \`hub\` directly in the terminal. Leave environment variables out of command
   - /work/foo-docs
 - Memory folder — /data/state/pm-memory/1. Resolve unprefixed memory references here, \`shared:\` under the shared reference folder \`shared/\`, and \`repo:\` from the working directory.
 - Apply 【用户指定：…】 flags to every Worker you send for that message only. Choose unspecified settings yourself.
+- Don't use Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code subagent tools (\`Agent\`, \`Task\`, \`invoke_subagent\`, \`spawn_agent\`, \`subagent\`, \`subagent_fork\`) or launch agents with \`claude\`, \`agy\`, \`codex\`, \`pi\`, \`dsh\`, \`cursor-agent\`, \`opencode\`, \`kimi\`.
 - Verify uploads against the attachment records. A lone [Image: original …] size hint without a record is a tool hint.
 
 ## Standing memory
@@ -4500,6 +4507,7 @@ Run \`hub\` directly in the terminal. Leave environment variables out of command
   - /work/foo-docs
 - Memory folder — /data/state/pm-memory/1. Resolve unprefixed memory references here, \`shared:\` under the shared reference folder \`shared/\`, and \`repo:\` from the working directory.
 - Apply 【用户指定：…】 flags to every Worker you send for that message only. Choose unspecified settings yourself.
+- Don't use Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code subagent tools (\`Agent\`, \`Task\`, \`invoke_subagent\`, \`spawn_agent\`, \`subagent\`, \`subagent_fork\`) or launch agents with \`claude\`, \`agy\`, \`codex\`, \`pi\`, \`dsh\`, \`cursor-agent\`, \`opencode\`, \`kimi\`.
 - Verify uploads against the attachment records. A lone [Image: original …] size hint without a record is a tool hint.
 
 ## Standing memory

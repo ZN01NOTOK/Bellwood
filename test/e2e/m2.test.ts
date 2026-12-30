@@ -226,7 +226,7 @@ describe("M2 端到端（一个项目经理就是一个会话）", { timeout: 20
     expect(procs[1]!.argv).toContain("--resume");
     expect(env.stdinTextsOf(procs[1]!.pid)).toEqual([`${RELAUNCH_NOTE}\n\n这个文件夹里有什么`]);
     // 提示词文件每次启动都重写（launch/<会话>/prompt.md），现在是有项目的那一份
-    expect(promptOf(procs[1]!.argv)).toContain(`主文件夹（工作目录）：${real(foo)}`);
+    expect(promptOf(procs[1]!.argv)).toContain(`- Working directory — ${real(foo)}`);
     await terminate(daemon);
   });
 
@@ -247,9 +247,9 @@ describe("M2 端到端（一个项目经理就是一个会话）", { timeout: 20
     expect(proc!.cwd).toBe(real(foo));
     expect(proc!.argv).toContain("--session-id");
     const prompt = promptOf(proc!.argv);
-    expect(prompt).toContain("- 你是项目经理“阿周”。");
-    expect(prompt).toContain("- 项目：foo");
-    expect(prompt).toContain(`主文件夹（工作目录）：${real(foo)}`);
+    expect(prompt).toContain("- Project manager — 阿周");
+    expect(prompt).toContain("“foo” is your project.");
+    expect(prompt).toContain(`- Working directory — ${real(foo)}`);
     // agent 接口：HUB_SOCK 是真实路径；设置文件放行 hub 和这个 socket；run/bin 在 PATH 最前面
     const childEnv = env.envs().find((e) => e.pid === proc!.pid)!.env;
     const sock = process.platform === "win32" ? childEnv.HUB_SOCK! : real(hubSock());

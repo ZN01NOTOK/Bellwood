@@ -67,17 +67,17 @@ function specOf(vendor: string): VendorSpec {
   return vendorSpec(isAgentVendor(vendor) ? vendor : DEFAULT_AGENT_VENDOR);
 }
 
-function formatSubagentTools(specs: readonly VendorSpec[] = VENDOR_LIST): string {
-  const tools = [...new Set(specs.flatMap((spec) => spec.prompt.subagentTools))];
-  return tools.map((tool) => `\`${tool}\``).join("、");
+function formatSubagentTools(separator = "、"): string {
+  const tools = [...new Set(VENDOR_LIST.flatMap((spec) => spec.prompt.subagentTools))];
+  return tools.map((tool) => `\`${tool}\``).join(separator);
 }
 
 function formatSubagentLabels(specs: readonly VendorSpec[] = VENDOR_LIST): string {
   return specs.map((spec) => spec.label).join("/");
 }
 
-function formatVendorCliCommands(vendors: readonly AgentVendor[] = AGENT_VENDORS): string {
-  return [...new Set(vendors.map((v) => vendorSpec(v).cli.command))].map((cmd) => `\`${cmd}\``).join("、");
+function formatVendorCliCommands(separator = "、"): string {
+  return [...new Set(AGENT_VENDORS.map((v) => vendorSpec(v).cli.command))].map((cmd) => `\`${cmd}\``).join(separator);
 }
 
 const SHARE_FILES_NOTE =
@@ -563,6 +563,7 @@ function workspaceSection(seat: AgentSeat, vendor: AgentVendor, env: SystemPromp
       }
       lines.push(`- Memory folder — ${seat.memory.dir}. Resolve unprefixed memory references here, \`shared:\` under the shared reference folder \`shared/\`, and \`repo:\` from the working directory.`);
       lines.push(`- Apply ${WORKER_PICK_NOTE_START}…】 flags to every Worker you send for that message only. Choose unspecified settings yourself.`);
+      lines.push(`- Don't use ${formatSubagentLabels()} subagent tools (${formatSubagentTools(", ")}) or launch agents with ${formatVendorCliCommands(", ")}.`);
       lines.push("- Verify uploads against the attachment records. A lone [Image: original …] size hint without a record is a tool hint.");
       const roles = formatRoleCatalogLine(seat.roles);
       if (roles) lines.push(roles);

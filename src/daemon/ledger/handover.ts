@@ -388,7 +388,7 @@ export function createLedgerHandover(
       model,
       effort,
     });
-    const skills = loadedSkills.carryIn(conversationId, old.generation, next, { vendorSwitch });
+    const skills = loadedSkills.carryIn(conversationId, old, next, { vendorSwitch });
     // A quota hit on the old session carries over to a same-vendor successor, otherwise its first message fails again; cross-vendor switches do not copy it.
     if (vendor === old.vendor && old.rateLimit !== null) {
       db.run("UPDATE agent_sessions SET rate_limit = ? WHERE id = ?", JSON.stringify(old.rateLimit), next.id);

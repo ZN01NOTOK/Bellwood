@@ -200,7 +200,7 @@ describe("S8 and S9: PM-own memory file sharing, Worker/cross-PM isolation, rece
     });
     expect(stepAsk.text).toContain(`--message ${stepAsk.data.messageId}`);
     expect(HUB_USAGE).not.toContain("本轮最大容忍时间");
-    expect(HUB_USAGE).toContain("时间预算");
+    expect(HUB_USAGE).toContain("time budget");
   });
 });
 

@@ -78,17 +78,17 @@ describe("formatHubLimitViolations", () => {
 describe("hubLimitsHelpLine", () => {
   it("lists every rule of a command in table order", () => {
     const line = hubLimitsHelpLine("ask")!;
-    expect(line.trimStart().startsWith("上限：")).toBe(true);
+    expect(line.trimStart().startsWith("Limits -")).toBe(true);
     const ids = Object.keys(HUB_LIMITS) as HubLimitId[];
     let from = 0;
     for (const id of ids.filter((k) => (HUB_LIMITS[k].commands as readonly string[]).includes("ask"))) {
-      const at = line.indexOf(HUB_LIMITS[id].label, from);
+      const at = line.indexOf(id, from);
       expect(at, id).toBeGreaterThanOrEqual(from);
       from = at;
     }
-    expect(line).toContain(`问题第一行 ${ROUTER_QUESTION_MAX_CHARS} 字`);
-    expect(line).toContain(`提问背景 ${ASK_BODY_MAX_CHARS} 字`);
-    expect(line).toContain(`步骤拍板卡背景 ${MAX_GATE_SUMMARY_CHARS} 字`);
+    expect(line).toContain(`ask.question ${ROUTER_QUESTION_MAX_CHARS} chars`);
+    expect(line).toContain(`ask.body ${ASK_BODY_MAX_CHARS} chars`);
+    expect(line).toContain(`ask.stepBody ${MAX_GATE_SUMMARY_CHARS} chars`);
     expect(line).not.toContain("旧用法 router ask");
   });
 
@@ -97,16 +97,16 @@ describe("hubLimitsHelpLine", () => {
     expect(HUB_LIMITS["memory.text"].commands).toEqual([]);
 
     const memLine = hubLimitsHelpLine("memory.set")!;
-    expect(memLine).toContain(`常驻记忆 ${MEMORY_RESIDENT_MAX_BYTES / 1024} KB`);
-    expect(memLine).toContain(`单条记忆 ${MEMORY_ENTRY_MAX_BYTES} 字节`);
-    expect(memLine).toContain(`记忆标题 ${MEMORY_HEADING_MAX_BYTES} 字节`);
+    expect(memLine).toContain(`memory.resident ${MEMORY_RESIDENT_MAX_BYTES / 1024} KB`);
+    expect(memLine).toContain(`memory.entry ${MEMORY_ENTRY_MAX_BYTES} B`);
+    expect(memLine).toContain(`memory.heading ${MEMORY_HEADING_MAX_BYTES} B`);
     expect(memLine).not.toContain("32 KB");
 
     const roleLine = hubLimitsHelpLine("role.set")!;
-    expect(roleLine).toContain(`常驻记忆 ${MEMORY_RESIDENT_MAX_BYTES / 1024} KB`);
-    expect(roleLine).toContain(`单条记忆 ${MEMORY_ENTRY_MAX_BYTES} 字节`);
-    expect(roleLine).toContain(`记忆标题 ${MEMORY_HEADING_MAX_BYTES} 字节`);
-    expect(roleLine).toContain(`活跃角色 ${WORKER_ROLES_MAX_PER_PROJECT} 个`);
+    expect(roleLine).toContain(`memory.resident ${MEMORY_RESIDENT_MAX_BYTES / 1024} KB`);
+    expect(roleLine).toContain(`memory.entry ${MEMORY_ENTRY_MAX_BYTES} B`);
+    expect(roleLine).toContain(`memory.heading ${MEMORY_HEADING_MAX_BYTES} B`);
+    expect(roleLine).toContain(`role.count ${WORKER_ROLES_MAX_PER_PROJECT} items`);
     expect(roleLine).not.toContain("32 KB");
   });
 

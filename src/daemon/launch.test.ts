@@ -1,4 +1,5 @@
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { handoverTokenThresholdOf } from "../shared/vendors.ts";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -18,10 +19,6 @@ import {
   applyCapabilitiesPatch,
   buildReadonlyPolicy,
   defaultCapabilityPolicy,
-  orchestrationSkillMarkdown,
-  productSkillsCatalogEntry,
-  taskGraphSkillCatalogEntry,
-  taskGraphSkillMarkdown,
   type AgentSessionRow,
   type CapabilityInventory,
   type LaunchContext,
@@ -43,7 +40,6 @@ import { piReadonlySandboxInput } from "../vendors/pi/readonly.ts";
 import { projectWorktreesDir } from "../shared/paths.ts";
 import { createLaunchPreparer } from "./launch.ts";
 import { createSideChatMemoryStore, type SideChatMemoryStore } from "./side-chat-memory.ts";
-import { orchestrationSkillFile, taskGraphSkillFile } from "./task-graph-skill.ts";
 import { agentSeatOf, launchVendorOf } from "../shared/agent-seat.ts";
 import { buildFingerprintPrompt, buildSystemPrompt, deriveCapabilitiesBoundary, deriveSandboxBoundary, type RuntimeEnvironmentBoundary } from "./prompt.ts";
 import { noProjectContext, projectContext, workerContext } from "./test-helpers.ts";
@@ -147,7 +143,7 @@ describe("prepareLaunch（M2、M3）", () => {
     expect(prompt.startsWith(base)).toBe(true);
     expect(Buffer.byteLength(suffix)).toBeLessThanOrEqual(MEMORY_LISTING_MAX_BYTES);
     expect(suffix).not.toMatch(/HIDDEN_PAYLOAD|\u202e|`/);
-    expect(suffix).toContain("清单可能不完整，可浏览目录。");
+    expect(suffix).toContain("Partial list. Check the directory for more.");
     const shown = suffix.split("\n").filter((line) => line.startsWith('"')).map((line) => JSON.parse(line));
     expect(shown.length).toBeGreaterThan(1);
     expect(shown).toEqual(names.slice(0, shown.length));
@@ -159,7 +155,7 @@ describe("prepareLaunch（M2、M3）", () => {
     writeFileSync(join(root, "visible.md"), "");
     for (let i = 1; i < PM_MEMORY_MAX_DIR_SCAN; i++) writeFileSync(join(root, `.private-${i}`), "");
     const files = await make()(row(7));
-    expect(files.memoryListing?.text).toContain('"visible.md"\n清单可能不完整，可浏览目录。');
+    expect(files.memoryListing?.text).toContain('"visible.md"\nPartial list. Check the directory for more.');
     expect(files.memoryListing?.text).not.toContain(".private");
   });
 
@@ -168,7 +164,7 @@ describe("prepareLaunch（M2、M3）", () => {
     mkdirSync(root, { recursive: true });
     for (let i = 0; i <= PM_MEMORY_MAX_DIR_SCAN; i++) writeFileSync(join(root, `.private-${i}`), "");
     const files = await make()(row(7));
-    expect(files.memoryListing?.text).toContain("清单可能不完整，可浏览目录。");
+    expect(files.memoryListing?.text).toContain("Partial list. Check the directory for more.");
     expect(files.memoryListing?.text).not.toContain(".private");
   });
 
@@ -219,7 +215,7 @@ describe("prepareLaunch（M2、M3）", () => {
     expect(JSON.parse(settings).env).toEqual({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(PM_AUTO_COMPACT_WINDOW) });
     expect(files.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBeUndefined();
     expect(files.fingerprint).toBe(
-      launchFingerprint({ prompt: fingerprintOf(projectContext(), dir, base), settings, skills: productSkillsCatalogEntry() }),
+      launchFingerprint({ prompt: fingerprintOf(projectContext(), dir, base), settings }),
     );
     expect(files.personaRevision).toBe(projectContext().pm.personaRevision);
     // 项目经理不受可写范围限制
@@ -263,51 +259,27 @@ describe("prepareLaunch（M2、M3）", () => {
     }
   });
 
-  it("项目经理：启动目录里写两份内置技能 skills/{fusa-task-graph,bellwood-orchestration}/SKILL.md（0600），LaunchFiles.skillsDir 指向它们的根；提示词里写两者的绝对路径", async () => {
-    const files = await make()(row(7));
-    const base = join(launchDir, "7");
-    expect(files.skillsDir).toBe(join(base, "skills"));
-    const graphFile = taskGraphSkillFile(base);
-    const orchFile = orchestrationSkillFile(base);
-    expect(graphFile).toBe(join(base, "skills", TASK_GRAPH_SKILL_NAME, "SKILL.md"));
-    expect(orchFile).toBe(join(base, "skills", ORCHESTRATION_SKILL_NAME, "SKILL.md"));
-    expect(readFileSync(graphFile, "utf8")).toBe(taskGraphSkillMarkdown());
-    expect(readFileSync(orchFile, "utf8")).toBe(orchestrationSkillMarkdown());
-    if (process.platform !== "win32") {
-      expect(statSync(graphFile).mode & 0o777).toBe(0o600);
-      expect(statSync(orchFile).mode & 0o777).toBe(0o600);
-      expect(statSync(join(base, "skills", TASK_GRAPH_SKILL_NAME)).mode & 0o777).toBe(0o700);
-      expect(statSync(join(base, "skills", ORCHESTRATION_SKILL_NAME)).mode & 0o777).toBe(0o700);
+  it.each(AGENT_VENDORS)("removes stale built-ins and renders the PM launch for %s", async vendor => {
+    const ctx = projectContext();
+    const handoverAt = handoverTokenThresholdOf(vendor);
+    contexts.set(7, { ...ctx, pm: { ...ctx.pm, vendor }, handoverAt });
+    const stale = join(launchDir, "7", "skills");
+    for (const name of [TASK_GRAPH_SKILL_NAME, ORCHESTRATION_SKILL_NAME]) {
+      mkdirSync(join(stale, name), { recursive: true });
+      writeFileSync(join(stale, name, "SKILL.md"), "old");
     }
-    expect(readdirSync(join(base, "skills")).sort()).toEqual([ORCHESTRATION_SKILL_NAME, TASK_GRAPH_SKILL_NAME]);
-    const promptText = readFileSync(files.promptFile, "utf8");
-    expect(promptText).toContain(graphFile);
-    expect(promptText).toContain(orchFile);
+    const files = await make()({ ...row(7), vendor });
+    expect(files.skillsDir).toBeUndefined();
+    expect(existsSync(stale)).toBe(false);
+    const text = readFileSync(files.promptFile, "utf8");
+    expect(text).toContain(handoverAt + " tokens");
+    expect(text).not.toMatch(/fusa-task-graph|bellwood-orchestration/);
   });
 
-  it("任务图技能内容没变就不重写（inode、mtime 不变：agy 的硬链接和各家缓存都还有效）；被改坏了下次启动写回", async () => {
-    const prepare = make();
-    const first = await prepare(row(7));
-    const file = taskGraphSkillFile(join(launchDir, "7"));
-    const before = statSync(file);
-    const second = await prepare(row(7));
-    const after = statSync(file);
-    expect(after.ino).toBe(before.ino);
-    expect(after.mtimeMs).toBe(before.mtimeMs);
-    expect(second.fingerprint).toBe(first.fingerprint);
-    writeFileSync(file, "被改坏了");
-    const third = await prepare(row(7));
-    expect(readFileSync(file, "utf8")).toBe(taskGraphSkillMarkdown());
-    // 正文不进 fingerprint（加载时才读文件，改了不用重启）
-    expect(third.fingerprint).toBe(first.fingerprint);
-  });
-
-  it("任务图技能的名字和说明进 fingerprint（各家在会话开头读进技能清单）；正文不进", () => {
+  it("optional skill metadata affects the fingerprint", () => {
     const base = { prompt: "p", settings: "s" };
     expect(launchFingerprint({ ...base, skills: "a\nb" })).not.toBe(launchFingerprint(base));
     expect(launchFingerprint({ ...base, skills: "a\nb" })).not.toBe(launchFingerprint({ ...base, skills: "a\nc" }));
-    expect(launchFingerprint({ ...base, skills: taskGraphSkillCatalogEntry() })).toBe(launchFingerprint({ ...base, skills: taskGraphSkillCatalogEntry() }));
-    expect(taskGraphSkillCatalogEntry()).not.toContain("## 建图");
   });
 
   it("leaves the inherited npm cache to npm for normal Worker launches", async () => {

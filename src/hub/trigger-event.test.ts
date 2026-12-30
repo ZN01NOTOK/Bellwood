@@ -10,7 +10,7 @@ const report = ["--event", "report"];
 it("explains replacement, dry runs and the network boundary in trigger help", () => {
   expect(renderHelpIndex()).toContain("trigger test");
   const help = renderScopedHelp(HUB_CLI_REGISTRY.filter(entry => entry.group === "trigger"));
-  for (const phrase of ["--event report", "--serial", "--nth", "--check", "只读沙箱能联网", "项目主人信任", "替换整组条件", "不运行脚本"]) {
+  for (const phrase of ["--event report", "--serial", "--nth", "--check", "Read-only sandboxes can use the network", "owner-trusted", "replaces all conditions", "No scripts"]) {
     expect(help).toContain(phrase);
   }
 });

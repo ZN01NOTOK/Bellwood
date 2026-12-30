@@ -199,7 +199,7 @@ export function createLedgerHandover(
     queue.delete(conversationId);
     busyDeferred.delete(conversationId);
   };
-  const { queue, reached, setHandoverThreshold } = createHandoverPolicy(ctx, sessions, dropQueued, () => options.autoRenew?.contextTokens);
+  const { point, queue, reached, setHandoverThreshold } = createHandoverPolicy(ctx, sessions, dropQueued, () => options.autoRenew?.contextTokens);
   for (const { id } of db.all<{ id: number }>(`SELECT conversation_id AS id FROM handovers WHERE ${ACTIVE}`)) {
     queue.add(id);
   }
@@ -1034,7 +1034,7 @@ export function createLedgerHandover(
   };
 
   return {
-    setHandoverThreshold,
+    point, setHandoverThreshold,
     hasActiveIn: (conversationId: ConversationId) => activeOf(conversationId) !== undefined,
     renewSession,
     cancelHandoverIn,

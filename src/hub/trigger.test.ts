@@ -102,8 +102,8 @@ describe("retired commands and the built-in clock", () => {
 });
 
 describe("hub trigger documentation", () => {
-  it("is in the PM manual and the full help, read-only for a side chat, and absent elsewhere", () => {
-    expect(renderHubManual("pm", "claude")).toContain("hub trigger add");
+  it("is in the full help, read-only for a side chat, and absent elsewhere", () => {
+    expect(HUB_USAGE).toContain("hub trigger add");
     expect(renderHubManual("pm", "claude")).not.toMatch(/hub (?:schedule|watch)/u);
     expect(renderHubManual("side_chat", "claude")).toContain("hub trigger list");
     expect(renderHubManual("side_chat", "claude")).not.toContain("hub trigger add");
@@ -115,9 +115,9 @@ describe("hub trigger documentation", () => {
   it("explains every clock form and the limits in hub help trigger", async () => {
     const { code, stdout } = await invoke(["help", "trigger"]);
     expect(code).toBe(HUB_EXIT.ok);
-    for (const text of ["--daily 09:00", "15m 到 168h", "1s 到 24h", "默认 12，可设 1 到 60", "最长 720h", "hub trigger edit <编号>"]) expect(stdout).toContain(text);
+    for (const text of ["--daily 09:00", "15m to 168h", "1s to 24h", "defaults to 12 (1 to 60", "up to 720h", "hub trigger edit <id>"]) expect(stdout).toContain(text);
     const scoped = await invoke(["trigger", "edit", "--help"]);
-    expect(scoped.stdout).toContain("触发器名称 40 字");
+    expect(scoped.stdout).toContain("trigger.name 40 chars");
     expect(scoped.stdout).not.toContain("trigger remove <编号> ");
   });
 });

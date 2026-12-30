@@ -54,8 +54,10 @@ it.each([256000, 456789, 800000])("uses %i only for a proven current main model"
   const a = w.project("a");
   w.save(tokens);
   expect(a.point()).toBeNull();
+  expect(w.ledger.getLaunchContext(a.sessionId).handoverAt).toBeNull();
   a.turn(tokens - 1, big);
   expect(a.point()).toBe(tokens);
+  expect(w.ledger.getLaunchContext(a.sessionId).handoverAt).toBe(tokens);
   expect(a.queued()).toBe(false);
   a.turn(tokens, big);
   expect(a.queued()).toBe(true);

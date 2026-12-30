@@ -138,7 +138,7 @@ function liveAgendaSection(): string {
   expect(at).toBeGreaterThanOrEqual(0);
   // 不再接一行任务图手册路径：上一代加载过手册的，正文随“上一个会话加载过的技能”带过来（loaded-skills.ts）
   const section = preamble.slice(at + heading.length);
-  expect(section).not.toContain(taskGraphManualNote(undefined, next.id));
+  expect(section).not.toContain(taskGraphManualNote());
   return section;
 }
 
@@ -1240,8 +1240,8 @@ describe("防漏读任务图手册（docs/orchestration-skill-design.md 第 7 �
     ledger.close();
     const launchDir = join(root, ".agent-hub", "state", "launch");
     ledger = createLedger(db, options({ launchDir }));
-    const note = taskGraphManualNote(launchDir, lin.sessionId);
-    expect(note).toContain(join(launchDir, String(lin.sessionId), "skills", "fusa-task-graph", "SKILL.md"));
+    const note = taskGraphManualNote();
+    expect(note).toContain("hub help graph");
     const created = ledger.hubCall(lin.sessionId, "graph.create", { specJson: JSON.stringify({ title: "导出", nodes: [{ key: "a", title: "实现" }, { key: "b", title: "审查", deps: ["a"] }] }) });
     expect(created.text.endsWith(`\n\n${note}`)).toBe(true);
     expect(created.text.split(note)).toHaveLength(2);
@@ -1263,7 +1263,7 @@ describe("防漏读任务图手册（docs/orchestration-skill-design.md 第 7 �
     ledger.close();
     const launchDir = join(root, ".agent-hub", "state", "launch");
     ledger = createLedger(db, options({ launchDir }));
-    const note = taskGraphManualNote(launchDir, lin.sessionId);
+    const note = taskGraphManualNote();
     expect(ledger.hubCall(lin.sessionId, "status", {}).text).not.toContain("任务图手册");
     ledger.hubCall(lin.sessionId, "graph.create", { specJson: JSON.stringify({ title: "导出", nodes: [{ key: "a", title: "实现" }, { key: "b", title: "审查", deps: ["a"] }] }) });
     const status = ledger.hubCall(lin.sessionId, "status", {}).text;

@@ -135,8 +135,8 @@ export function createLedgerLoadedSkills(ctx: LedgerContext, skillFiles: SkillFi
     const catalog = rows.length === 0 ? null : skillFiles.catalog(next, { fresh: true });
 
     for (const row of rows) {
-      // Built-in product skills are written asynchronously on next's session.start and already linked in prompt.ts.
-      if (isBuiltinProductSkill(row.name)) continue;
+      // Pre-upgrade sessions can still have retired skill entries in the ledger.
+      if (isBuiltinProductSkill(row.name) && !catalog?.byKey(row.skill_key)) continue;
       const skill = catalog?.byKey(row.skill_key) ?? catalog?.named(row.name) ?? null;
       if (skill === null) {
         missing.push({ name: row.name, path: row.path });

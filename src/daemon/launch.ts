@@ -19,7 +19,6 @@ import {
   defaultCapabilityPolicy,
   isAgentVendor,
   mcpPluginOwners,
-  productSkillsCatalogEntry,
   protectedRootsOf,
   resolveOuterSandboxLaunchMode,
   resolveSessionCapabilities,
@@ -77,7 +76,7 @@ import {
   type RuntimeEnvironmentBoundary,
   type SystemPromptEnv,
 } from "./prompt.ts";
-import { removeProductSkills, writeProductSkills } from "./task-graph-skill.ts";
+import { removeProductSkills } from "./task-graph-skill.ts";
 import { makeSessionOwnerTag, writeExecutableFileAtomicSync, type Win32MxcSupportStatus } from "./platform/index.ts";
 import type { SessionTmpStore } from "./session-tmp.ts";
 import { createSideChatMemoryStore, type SideChatMemoryStore } from "./side-chat-memory.ts";
@@ -513,7 +512,7 @@ function launchMemoryListing(
       : dir;
     const scan = { truncated: false };
     const items = realDir && isSafeSubdir(realDir) ? scanTreeInRealDir(realDir, 1, scan) : [];
-    return { dir, text: formatMemoryListing(items.filter((item) => !item.isDir).map((item) => item.path), scan.truncated) };
+    return { dir, text: formatMemoryListing(items.filter((item) => !item.isDir).map((item) => item.path), scan.truncated, seat.kind === "pm") };
   } catch {
     return { dir, text: "" };
   }
@@ -667,9 +666,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): DriverOpti
       settingsFile = join(dir, "settings.json");
       writeFileSync(settingsFile, settings, { mode: 0o600 });
     }
-    let skillsDir: string | undefined;
-    if (role === "pm") skillsDir = writeProductSkills(dir);
-    else removeProductSkills(dir);
+    removeProductSkills(dir);
     const reviewEnv =
       role === "worker" && ctx.worker?.review !== undefined
         ? writePushGuardHook(dir, REVIEW_PRE_PUSH_HOOK)
@@ -690,7 +687,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): DriverOpti
           launchDir: sessionReadable.launchDir,
         });
     const promptEnv: SystemPromptEnv = role === "pm"
-      ? { cwd: session.cwd, launchDir: dir }
+      ? { cwd: session.cwd, handoverAt: ctx.handoverAt }
       : {
           cwd: session.cwd,
           runtime: deriveLaunchRuntimeBoundary({
@@ -726,7 +723,6 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): DriverOpti
       ...(ctx.reviewWorkspace ? { reviewWorkspace: ctx.reviewWorkspace } : {}),
       memoryListing,
       ...(settingsFile === undefined ? {} : { settingsFile }),
-      ...(skillsDir === undefined ? {} : { skillsDir }),
       ownerTag,
       env: {
         ...ownerPrivateEnv,
@@ -744,7 +740,6 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): DriverOpti
         prompt: buildFingerprintPrompt(seat, promptVendor, promptEnv),
         settings: baseSettings ?? "",
         readonly: readonlyPolicy,
-        ...(skillsDir === undefined ? {} : { skills: productSkillsCatalogEntry() }),
         ...(ownerEnvHash === undefined ? {} : { envHash: ownerEnvHash }),
       }),
       personaRevision: role === "pm" ? ctx.pm.personaRevision : undefined,

@@ -334,6 +334,7 @@ describe("end-to-end ledger handover & skill carryover acceptance scenarios", ()
         const oldSkillPath = join(oldSkillDir, "SKILL.md");
         writeFileSync(oldSkillPath, `---\nname: ${name}\ndescription: Built-in skill\n---\n\n${marker}\n`);
         modelReadSkill(firstSession, oldSkillPath);
+        db.run("INSERT OR IGNORE INTO loaded_skills (conversation_id,skill_key,name,path,source,generation,loaded_at) SELECT conversation_id,?,?,?,'model',generation,1 FROM agent_sessions WHERE id=?", oldSkillPath, name, oldSkillPath, firstSession);
       }
 
       const g2 = manualRenew();

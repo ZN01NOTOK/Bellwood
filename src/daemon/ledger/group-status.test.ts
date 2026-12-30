@@ -24,7 +24,7 @@ it("keeps empty groups until explicit closure and rejects stale starts and dupli
   expect(notices()).toHaveLength(0);
   expect(() => change(groupId, "closed", "close")).toThrow(/在岗/);
   expect(idle()).toEqual([]);
-  expect(end(two.id).text).toContain("G1 最后一名 Worker 已收工，组仍未收工。");
+  expect(end(two.id).text).toContain("G1 has no Workers left and is still open.");
   expect(end(two.id).text).not.toContain("G1");
   expect(notices()).toHaveLength(0);
   expect(idle()).toEqual([one.taskGroup]);
@@ -138,8 +138,8 @@ it("keeps idle groups out of status and delivers user closures on background bat
   const batch = () => f.ledger.deliverySuffix!(f.pm.sessionId, messageIds);
   const footer = batch().agenda!;
   expect(footer.text).toBe(`用户已收工 Worker #${a.id}。`);
-  expect(batch().priority?.text.match(/G\d+ 最后一名 Worker 已收工，组仍未收工。/gu)).toEqual([
-    "G1 最后一名 Worker 已收工，组仍未收工。", "G2 最后一名 Worker 已收工，组仍未收工。",
+  expect(batch().priority?.text.match(/G\d+ has no Workers left and is still open\./gu)).toEqual([
+    "G1 has no Workers left and is still open.", "G2 has no Workers left and is still open.",
   ]);
   f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.delivered", messageIds, at: f.now(), agenda: { messageId, footer } });
   f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.processing", messageIds, at: f.now() });
@@ -157,7 +157,7 @@ it("recovers only the original end receipt after a group changes and a late resu
   const id = f.db.get<{ id: number }>("SELECT id FROM messages WHERE worker_id=? AND meta->>'event'='report'", worker.id)!.id;
   const args = { workerId: worker.id, requestId: "lost" };
   const receipt = f.hub("worker.end", args);
-  expect(receipt.text).toContain("G1 最后一名 Worker 已收工");
+  expect(receipt.text).toContain("G1 has no Workers left");
   start("second", 1);
   for (const type of ["message.delivered", "message.processing"] as const) {
     f.ledger.applyDriverEvent(f.pm.sessionId, { type, messageIds: [id], at: f.now() });

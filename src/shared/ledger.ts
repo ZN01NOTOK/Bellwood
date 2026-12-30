@@ -203,6 +203,7 @@ export interface SyncPersonaFilesResult {
 }
 
 export interface LaunchContext {
+  handoverAt?: number | null;
   naturalReport?: boolean;
   reviewWorkspace?: import("./review.ts").ReviewWorkspace;
   sessionId: SessionId;

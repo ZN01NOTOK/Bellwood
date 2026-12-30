@@ -231,10 +231,14 @@ export function formatHubLimitViolations(violations: readonly HubLimitViolation[
  * that names every rule for command with its limit in HUB_LIMITS order.
  */
 export function hubLimitsHelpLine(command: HubCommand): string | null {
-  const rules: HubLimitRule[] = Object.values(HUB_LIMITS);
-  const fields = rules.filter((rule) => rule.commands.includes(command));
+  const rules: [string, HubLimitRule][] = Object.entries(HUB_LIMITS);
+  const fields = rules.filter(([, rule]) => rule.commands.includes(command));
   if (fields.length === 0) return null;
-  return `                                                          上限：${fields.map(({ label, unit, max }) => `${label} ${formatAmount(unit, max)}`).join("；")}`;
+  if (command.startsWith("graph.")) return "  上限：" + fields.map(([, rule]) => rule.label + " " + formatAmount(rule.unit, rule.max)).join("；");
+  return "  Limits - " + fields.map(([id, { unit, max }]) => {
+    const amount = unit === "bytes" ? (max % 1024 === 0 ? max / 1024 + " KB" : max + " B") : max + " " + unit;
+    return id + " " + amount;
+  }).join(", ");
 }
 
 export interface AskCardText {

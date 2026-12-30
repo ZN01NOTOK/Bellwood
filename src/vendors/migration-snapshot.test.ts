@@ -5,7 +5,6 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { orchestrationSkillFile, taskGraphSkillFile } from "../daemon/task-graph-skill.ts";
 import { projectContext, systemPromptOf, workerContext } from "../daemon/test-helpers.ts";
 import { VENDOR_FALLBACK_PATHS, sessionLaunchDir } from "../shared/paths.ts";
 import { HANDOVER_TOKEN_THRESHOLD } from "../shared/limits.ts";
@@ -129,13 +128,9 @@ describe("迁移前快照：agentLaunchArgs", () => {
 describe("迁移前快照：提示词（每家 × 项目经理、Worker）", () => {
   it.each(AGENT_VENDORS)("%s 的项目经理", (vendor) => {
     const base = projectContext();
-    // The workspace section names this session's task graph manual, the fallback for vendors without native skills.
     const sessionDir = sessionLaunchDir("/data/state/launch", base.sessionId);
-    const skillFile = taskGraphSkillFile(sessionDir);
-    const orchFile = orchestrationSkillFile(sessionDir);
     const prompt = systemPromptOf({ ...base, pm: { ...base.pm, vendor } }, CWD, sessionDir);
-    expect(prompt).toContain(skillFile);
-    expect(prompt).toContain(orchFile);
+    expect(prompt).not.toMatch(/fusa-task-graph|bellwood-orchestration/);
     expect(portable(prompt)).toMatchSnapshot();
   });
 

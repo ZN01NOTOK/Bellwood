@@ -180,7 +180,7 @@ it.skipIf(process.platform === "win32")("lets the real CLI follow evidence acros
     const first = post("字号先用 18");
     const last = post("字号改回 16");
     take(first, last);
-    expect(await cli(pm, ["help", "worker", "start"])).toContain("核对原话和后续改口");
+    expect(await cli(pm, ["help", "worker", "start"])).toContain("Quote the wording and message IDs");
     const plain = ledger.hubCall(pm, "worker.start", { title: "plain", task: "hub search --search", noWorktree: true }).data.worker;
     const normal = workerSessionOf(plain.id).id;
     expect(render(ledger, normal, brief(normal)).text).toBe(ledger.getMessage(brief(normal))!.text);
@@ -343,5 +343,23 @@ it("does not grant on rollback, upgrade a plain request or transfer access to an
     expect(() => pending.next()).toThrow(/授权/);
     expect(ledger.hubCall(session, "status", {}).text).not.toContain(searchHint);
     expect(() => ledger.hubCall(session, "search", { at })).toThrow(/授权/);
+  } finally { close(); }
+});
+
+it("delivers a PM card and a Worker search grant only to their intended recipients", () => {
+  const { ledger, lin, post, take, start, brief, workerSessionOf, close } = fixture();
+  try {
+    ledger.hubCall(lin.sessionId, "ask", { text: "Keep drafts?" });
+    const id = post("Check the history");
+    const pm = render(ledger, lin.sessionId, id);
+    expect(pm.text).toContain("Keep drafts?");
+    expect(pm.text).not.toContain(grantNote);
+    const job = ledger.hubCall(lin.sessionId, "worker.start", start(take(id))).data.worker;
+    const session = workerSessionOf(job.id).id;
+    const launch = render(ledger, session, brief(session));
+    expect(launch.priority).toMatchObject({ source: "user", required: true });
+    expect(launch.text).toContain(grantNote);
+    expect(launch.text).not.toContain("Keep drafts?");
+    expect(ledger.deliverySuffix!(session, [brief(session)]).agenda).toBeUndefined();
   } finally { close(); }
 });

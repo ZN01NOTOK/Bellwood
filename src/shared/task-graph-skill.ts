@@ -1,11 +1,11 @@
 import { ASK_CARD_WHERE, TASK_GRAPH_CREATE_JSON_HINT, TASK_GRAPH_PATCH_JSON_HINT } from "./hub.ts";
 import { HANDOFF_NOTE_MAX_CHARS, HANDOFF_TOTAL_MAX_CHARS, STEP_SLOT_NAME_MAX_CHARS, TAKEOVER_PREDECESSORS_MAX } from "./limits.ts";
 import { HUB_COMMAND as HUB, ORCHESTRATION_SKILL_NAME, TASK_GRAPH_SKILL_NAME } from "./names.ts";
-import { orchestrationSkillCatalogEntry } from "./orchestration-skill.ts";
 import { skillNameOf } from "./skill-names.ts";
 import { formatGraphLimitsHelp } from "./hub-limits.ts";
 
 export { TASK_GRAPH_SKILL_NAME };
+export { ORCHESTRATION_SKILL_NAME };
 
 export const BUILTIN_PRODUCT_SKILL_NAMES: ReadonlySet<string> = new Set([
   TASK_GRAPH_SKILL_NAME,
@@ -22,9 +22,6 @@ export function isInternalSkillCommand(name: string): boolean {
   const normalized = skillNameOf(name.trim().replace(/^[/$]+/u, ""));
   return normalized !== null && isBuiltinProductSkill(normalized);
 }
-
-export const TASK_GRAPH_SKILL_DESCRIPTION =
-  `Bellwood 任务图手册。要用 ${HUB} graph 建图或改图、排自动交棒步骤、处理偏离或换人接手、挂拍板卡之前，先加载。只单独派 Worker 时不用加载。`;
 
 export function taskGraphSkillBody(): string {
   return `# 任务图手册
@@ -72,21 +69,4 @@ export function taskGraphSkillBody(): string {
 - \`${HUB} worker start --node <步骤> …\`：给等你处理的步骤换人或手动派人，已有 brief 可省略 --title 和 --stdin，正文可补充说明；名额被占时排队
 - \`${HUB} worker end <编号>\`：只停掉这个 Worker，不会把步骤标完成；未完成的步骤会停在 \`waiting\` 等你处理（顺利完成的步骤由后台自动收工）
 `;
-}
-
-export function taskGraphSkillMarkdown(): string {
-  return `---
-name: ${TASK_GRAPH_SKILL_NAME}
-description: ${TASK_GRAPH_SKILL_DESCRIPTION}
----
-
-${taskGraphSkillBody()}`;
-}
-
-export function taskGraphSkillCatalogEntry(): string {
-  return `${TASK_GRAPH_SKILL_NAME}\n${TASK_GRAPH_SKILL_DESCRIPTION}`;
-}
-
-export function productSkillsCatalogEntry(): string {
-  return [taskGraphSkillCatalogEntry(), orchestrationSkillCatalogEntry()].join("\n");
 }

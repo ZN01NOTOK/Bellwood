@@ -305,6 +305,9 @@ export function recordAgendaDeliveredIn(db: Db, sessionId: SessionId, event: Ext
   }
   if (!written) return;
   const { messageId, footer } = written;
+  if (footer.askHints) db.run(`UPDATE messages SET meta=json_set(meta,'$.askHintIn',CAST(? AS INTEGER))
+    WHERE id IN (SELECT value FROM json_each(?)) AND sender='agent' AND meta->>'$.needsUser'=1
+      AND conversation_id=(SELECT conversation_id FROM agent_sessions WHERE id=?)`, messageId, JSON.stringify(footer.askHints), sessionId);
   if (footer.quiet) db.run(`UPDATE messages SET meta=json_set(meta,'$.toldIn',CAST(? AS INTEGER))
     WHERE id IN (SELECT value FROM json_each(?)) AND meta->>'$.quiet'=1`, messageId, JSON.stringify(footer.quiet));
   if (footer.kind !== "snapshot") return;

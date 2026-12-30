@@ -225,7 +225,7 @@ describe("hub cli", () => {
       const r = await hub(["help", "--all"]);
       expect(r.code).toBe(HUB_EXIT.ok);
       const report = r.stdout.split(/\n(?=  hub )/u).find((section) => section.startsWith(`  ${cmd} router report `));
-      expect(report).toContain(`汇报摘要 ${ROUTER_REPORT_SUMMARY_MAX_CHARS} 字`);
+      expect(report).toContain(`router.reportSummary ${ROUTER_REPORT_SUMMARY_MAX_CHARS} chars`);
     });
   });
 
@@ -554,7 +554,7 @@ describe("hub cli", () => {
       const r = await hub(["help", "--all"]);
       const vendorUnion = AGENT_VENDORS.join("|");
       const effortUnion = ALL_EFFORTS.join("|");
-      for (const usage of [`${cmd} models [--vendor ${vendorUnion}] [--refresh]`, `${cmd} worker start --title`, `--vendor ${vendorUnion}`, `--effort ${effortUnion}`, "--max-time <时长>", "--readonly", "--caps inherit|none|custom [--allow <能力>...]", "--no-worktree", `${cmd} worker send <编号> [--request-id <请求号>] [--max-time <时长>] [--resume <停止编号>] --stdin`, `${cmd} worker max-time <编号> <时长>`, `${cmd} worker end <编号>`, `${cmd} worker list`, `${cmd} worker show <编号>`, `${cmd} worker log <编号> [--last N | --stats]`, `${cmd} ask [--node <步骤>] [--graph <图编号>] [--option <选项>...] [--recommended <选项>] [--replace <编号>] [--file [标签=]路径...] --stdin`]) {
+      for (const usage of [`${cmd} models [--vendor ${vendorUnion}] [--refresh]`, `${cmd} worker start --title`, `--vendor ${vendorUnion}`, `--effort ${effortUnion}`, "--max-time <duration>", "--readonly", "--caps inherit|none|custom [--allow <key>...]", "--no-worktree", `${cmd} worker send <id> [--request-id <request-id>] [--max-time <duration>] [--resume <stop-id>] --stdin`, `${cmd} worker max-time <id> <duration>`, `${cmd} worker end <id>`, `${cmd} worker list`, `${cmd} worker show <id>`, `${cmd} worker log <id> [--last N | --stats]`, `${cmd} ask [--option <option>...] [--recommended <option>] [--replace <id>] [--file [label=]path...] --stdin`]) {
         expect(r.stdout).toContain(usage);
       }
       expect(r.stdout).not.toContain(`${cmd} router ask`);
@@ -737,7 +737,7 @@ describe("hub cli", () => {
     });
 
     it("graph create / patch 的 usage 直接附一行中立 JSON 字段示例", async () => {
-      const r = await hub(["help", "--all"]);
+      const r = { stdout: (await hub(["help", "graph", "create"])).stdout + (await hub(["help", "graph", "patch"])).stdout };
       expect(r.stdout).toContain(`JSON：${TASK_GRAPH_CREATE_JSON_HINT}`);
       expect(r.stdout).toContain(`JSON：${TASK_GRAPH_PATCH_JSON_HINT}`);
       for (const field of ["title", "goal", "steps", "brief"]) {
@@ -957,8 +957,8 @@ describe("hub cli", () => {
   describe("hub worker start 用法", () => {
     it("explains how to pin an independent review and recheck its scope", async () => {
       const r = await hub(["help", "--all"]);
-      expect(r.stdout).toContain("--review-branch <分支> --expect-commit <完整提交号>");
-      expect(r.stdout).toContain("--review-remote <远端> [--review-pr <地址>]");
+      expect(r.stdout).toContain("--review-branch <branch> --expect-commit <full-commit>");
+      expect(r.stdout).toContain("--review-remote <remote> [--review-pr <URL>]");
     });
   });
 
@@ -1231,24 +1231,24 @@ process.exitCode = await runHub({ argv: process.argv.slice(1), env: process.env,
       expect(workerStartErr.code).toBe(HUB_EXIT.usage);
       expect(workerStartErr.stderr).toContain(`${cmd}：${cmd} worker start 要 --title <标题>`);
       expect(workerStartErr.stderr).toContain(`${cmd} worker start --title`);
-      expect(workerStartErr.stderr).toContain(`完整用法运行 ${cmd} help --all`);
+      expect(workerStartErr.stderr).toContain(`Full usage in ${cmd} help --all`);
       expect(workerStartErr.stderr).not.toContain(`${cmd} trigger add`);
       expect(workerStartErr.stderr).not.toContain(`${cmd} worker log`);
 
       const workerGroupErr = await hub(["worker", "fire", "3"]);
       expect(workerGroupErr.code).toBe(HUB_EXIT.usage);
       expect(workerGroupErr.stderr).toContain(`${cmd} worker start --title`);
-      expect(workerGroupErr.stderr).toContain(`${cmd} worker log <编号>`);
-      expect(workerGroupErr.stderr).toContain(`完整用法运行 ${cmd} help --all`);
+      expect(workerGroupErr.stderr).toContain(`${cmd} worker log <id>`);
+      expect(workerGroupErr.stderr).toContain(`Full usage in ${cmd} help --all`);
       expect(workerGroupErr.stderr).not.toContain(`${cmd} trigger add`);
       expect(workerGroupErr.stderr).not.toContain(`${cmd} project create`);
 
       const askErr = await hub(["ask"]);
       expect(askErr.code).toBe(HUB_EXIT.usage);
       expect(askErr.stderr).toContain(
-        `${cmd} ask [--node <步骤>] [--graph <图编号>] [--option <选项>...] [--recommended <选项>] [--replace <编号>] [--file [标签=]路径...] --stdin`,
+        `${cmd} ask [--option <option>...] [--recommended <option>] [--replace <id>] [--file [label=]path...] --stdin`,
       );
-      expect(askErr.stderr).toContain(`完整用法运行 ${cmd} help --all`);
+      expect(askErr.stderr).toContain(`Full usage in ${cmd} help --all`);
       expect(askErr.stderr).not.toContain(`${cmd} worker start`);
 
       const helpOut = await hub(["help"]);

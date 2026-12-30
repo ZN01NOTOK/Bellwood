@@ -506,3 +506,9 @@ describe("清理", () => {
     expect(db.all("SELECT * FROM loaded_skills")).toEqual([]);
   });
 });
+
+it("keeps a project skill even when it shares a retired built-in name", () => {
+  const path = skill("bellwood-orchestration", "User instructions");
+  read(firstSession, path);
+  expect(sectionOf(renew().preamble)).toContain(path);
+});

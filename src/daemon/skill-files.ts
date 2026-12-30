@@ -8,14 +8,12 @@ import {
   SKILL_CATALOG_TTL_MS,
   SKILL_HEAD_READ_BYTES,
 } from "../shared/limits.ts";
-import { sessionLaunchDir } from "../shared/paths.ts";
 import { createSkillCatalog, skillHeads, type KnownSkill, type SkillCatalog } from "../shared/skill-loads.ts";
 import { isSkillName } from "../shared/skill-names.ts";
 import { AGENT_VENDORS, isAgentVendor } from "../shared/vendors.ts";
 import { VENDOR_DAEMONS } from "../vendors/daemon-registry.ts";
 import type { VendorSyncContext } from "../vendors/daemon-types.ts";
 import { extractSkillDescription } from "./ledger/handover-budget.ts";
-import { productSkillsDir } from "./task-graph-skill.ts";
 
 export type SkillSession = Pick<AgentSessionRow, "id" | "vendor" | "cwd" | "addDirs">;
 
@@ -94,7 +92,6 @@ export function createSkillFiles(options: { launchDir?: string; userHome: string
     const add = (anchor: string, dir: string | undefined) => {
       if (dir !== undefined && !roots.some((r) => r.dir === dir)) roots.push(rootUnder(anchor, dir));
     };
-    if (options.launchDir !== undefined) add(options.launchDir, productSkillsDir(sessionLaunchDir(options.launchDir, session.id)));
     const projectDirs = [session.cwd, ...session.addDirs];
     const declared = (vendor: string, scope: { kind: "global" } | { kind: "project"; projectDir: string }) => {
       const target = isAgentVendor(vendor) ? VENDOR_DAEMONS[vendor].sync?.skillTarget(ctx, scope) : undefined;

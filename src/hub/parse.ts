@@ -1,17 +1,13 @@
-import { startProtectionFlags } from "./parse-protection.ts";
+import { checkGitBashArgs, describeParseError, readGroupArgs } from "./options.ts";
 import { parseGroupCommand } from "./parse-group.ts";
 import { parseArgs } from "node:util";
 import { parseHubChecklistArgs } from "../shared/hub-checklist.ts";
 import {
   UsageError,
-  describeParseError,
   expectPositionals,
-  type Options,
   type Parsed,
   type GroupArgs,
   type HubEnv,
-  HUB_ARG_OPTIONS,
-  findGitBashMangledArg,
 } from "./args.ts";
 import {
   findRegistryEntry,
@@ -87,39 +83,10 @@ export function parseCommand(argv: string[], env: HubEnv, cwd: string): Parsed {
     if (!checklist.ok) throw new UsageError(checklist.reason);
     return { command: "checklist", body: checklist.request, textSource: null };
   }
-  const mangled = findGitBashMangledArg(argv, env);
-  if (mangled !== null) {
-    throw new UsageError(
-      `检测到 Git Bash (MSYSTEM) 自动把以 / 开头的参数改写成了安装目录路径（${mangled}）；请改用 --stdin 传正文，或在命令前加 MSYS_NO_PATHCONV=1（或写成 //）`,
-    );
-  }
+  checkGitBashArgs(argv, env);
   if (argv[0] === "self-reload") return parseSelfReload(argv);
-  let parsed;
-  try {
-    parsed = parseArgs({
-      args: argv,
-      tokens: true,
-      allowPositionals: true,
-      strict: true,
-      options: HUB_ARG_OPTIONS,
-    });
-  } catch (err) {
-    throw new UsageError(describeParseError(err, allowedFlagsHintFor(argv)));
-  }
-  const values = parsed.values as Options;
-  if (values["request-id"] !== undefined || parsed.positionals[0] === "group" || values.event !== undefined || values["group-id"] !== undefined || values["new-group"] !== undefined ||
-      startProtectionFlags.some(key => values[key] !== undefined) || values.queue !== undefined || values.workspace || values["keep-worktree"]) {
-    const seen = new Set<string>();
-    for (const token of parsed.tokens) {
-      if (token.kind !== "option" || ["add", "remove", "include", "allow"].includes(token.name)) continue;
-      if (seen.has(token.name)) throw new UsageError(`--${token.name} 不能重复指定`);
-      seen.add(token.name);
-    }
-  }
-  const [group, action, ...rest] = parsed.positionals;
-  if (group === undefined) throw new UsageError("缺子命令");
-
-  const args: GroupArgs = { group, action, rest, positionals: parsed.positionals, values, env, cwd };
+  const args = readGroupArgs(argv, env, cwd, allowedFlagsHintFor);
+  const { group, action } = args;
   for (const parse of GROUP_PARSERS) {
     const result = parse(args);
     if (result !== undefined) return result;

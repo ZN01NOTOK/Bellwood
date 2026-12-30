@@ -1,6 +1,7 @@
 // Invariant: every hub CLI command (HUB_COMMANDS, self-reload, and dispatch) has one metadata entry in HUB_CLI_REGISTRY,
 // and progressive help, scoped usage, and CLI diagnostic suggestions derive from this registry only.
 
+import { GROUP_PAGE_OPTIONS, helpArgs, rankCandidates } from "./options.ts";
 import type { AgentRole } from "../shared/domain.ts";
 import { HUB_CHECKLIST_USAGE } from "../shared/hub-checklist.ts";
 import {
@@ -22,7 +23,6 @@ import {
   ASK_MIN_OPTIONS,
   ENV_SETUP_ROOT_PATH,
   ENV_SETUP_WORKTREE_PATH,
-  HUB_ERROR_SUGGESTIONS_MAX,
   MEMORY_UNTIL_MAX_DAYS,
   SELF_RELOAD_DRAIN_MAX_MS,
   SETUP_TIMEOUT_MS,
@@ -52,7 +52,7 @@ import { TERMINAL_CLI_ENTRIES } from "./terminal.ts";
 const hub = HUB_COMMAND;
 export const TRIGGER_EVENT_FLAGS = ["event", "role", "status", "group-id", "nth", "serial", "wake", "check"] as const;
 const EVENT_USAGE = "--event <事件> [--role <角色名>] [--status <状态>] [--group-id <组号>] [--nth N | --serial N] [--wake] [--check <命令>]";
-export const GROUP_PAGE_OPTIONS = { history: { type: "boolean" }, cursor: { type: "string" } } as const;
+export { GROUP_PAGE_OPTIONS, suggestFlags } from "./options.ts";
 export const GROUP_SHOW_FLAGS = ["name", "worker", "message", "limit", ...Object.keys(GROUP_PAGE_OPTIONS) as (keyof typeof GROUP_PAGE_OPTIONS)[]] as const;
 const FILE_ARG_PATH_HINT = "标签含斜杠时，用绝对路径或以 ./ 开头的相对路径；不带标签的相对路径若含 =，可在路径前加 ./";
 
@@ -795,42 +795,6 @@ function actionsOfGroup(group: string): string[] {
   return HUB_CLI_REGISTRY.filter((e) => e.group === group && e.action !== undefined).map((e) => e.action!);
 }
 
-function editDistance(a: string, b: string): number {
-  const m = a.length;
-  const n = b.length;
-  if (m === 0) return n;
-  if (n === 0) return m;
-  let prev = Array.from({ length: n + 1 }, (_, j) => j);
-  let curr = new Array<number>(n + 1).fill(0);
-  for (let i = 1; i <= m; i++) {
-    curr[0] = i;
-    const ai = a.charCodeAt(i - 1);
-    for (let j = 1; j <= n; j++) {
-      const cost = ai === b.charCodeAt(j - 1) ? 0 : 1;
-      curr[j] = Math.min(prev[j]! + 1, curr[j - 1]! + 1, prev[j - 1]! + cost);
-    }
-    [prev, curr] = [curr, prev];
-  }
-  return prev[n]!;
-}
-
-function rankCandidates(query: string, candidates: readonly string[]): string[] {
-  const q = query.trim().toLowerCase();
-  if (q === "") return [];
-  const maxDist = q.length <= 4 ? 2 : Math.max(2, Math.floor(q.length * 0.45));
-  const scored: Array<{ candidate: string; score: number }> = [];
-  for (const candidate of candidates) {
-    const c = candidate.toLowerCase();
-    const dist = editDistance(q, c);
-    const prefix = c.startsWith(q) || q.startsWith(c);
-    if (dist <= maxDist || (prefix && q.length >= 2)) {
-      scored.push({ candidate, score: dist * 10 - (prefix ? 3 : 0) });
-    }
-  }
-  scored.sort((x, y) => x.score - y.score || (x.candidate < y.candidate ? -1 : x.candidate > y.candidate ? 1 : 0));
-  return scored.slice(0, HUB_ERROR_SUGGESTIONS_MAX).map((s) => s.candidate);
-}
-
 export function findRegistryEntry(group: string | undefined, action?: string): HubCliEntry | undefined {
   if (group === undefined) return undefined;
   if (action !== undefined && !action.startsWith("-")) {
@@ -876,9 +840,8 @@ export function resolveHelpTarget(argv: readonly string[]): HelpResolution | nul
     return null;
   }
 
-  const end = argv.indexOf("--");
-  const scan = end === -1 ? argv : argv.slice(0, end);
-  if (!scan.includes("--help") && !scan.includes("-h")) return null;
+  const scan = helpArgs(argv);
+  if (!scan) return null;
 
   const leading: string[] = [];
   for (const token of scan) {
@@ -969,12 +932,6 @@ export function renamedCommandHint(group: string, action: string | undefined): s
 export function suggestSubcommands(group: string | undefined, token: string): string[] {
   const pool = group === undefined ? ALL_GROUPS : actionsOfGroup(group);
   return rankCandidates(token, pool);
-}
-
-export function suggestFlags(rawFlag: string, allowedFlags: readonly string[]): string[] {
-  const clean = rawFlag.replace(/^-+/u, "");
-  if (clean === "") return [];
-  return rankCandidates(clean, allowedFlags).map((flag) => `--${flag}`);
 }
 
 export function formatMissingActionError(group: string): string {

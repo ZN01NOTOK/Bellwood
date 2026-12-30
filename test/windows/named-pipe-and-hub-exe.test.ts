@@ -1,10 +1,10 @@
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { FakeHubLedger } from "../../src/daemon/agent-api/fake-ledger.ts";
-import { startAgentApi, type RunningAgentApi } from "../../src/daemon/agent-api/server.ts";
+import { createAgentApi, startAgentApi, type RunningAgentApi } from "../../src/daemon/agent-api/server.ts";
 import { installHubShim } from "../../src/daemon/agent-api/shim.ts";
 import { createSessionTokens } from "../../src/daemon/agent-api/tokens.ts";
 import { startDaemon, type RunningDaemon } from "../../src/daemon/daemon.ts";
@@ -72,6 +72,65 @@ function runChildAsync(
 }
 
 describe.runIf(process.platform === "win32")("Windows 真机集成：命名管道、hub.exe 三种 Shell 防注入与单实例互斥", () => {
+  it.each(["pipe", "tcp"])("hub.exe search over %s never retries a lost reply or wrapper 404", { timeout: 30_000 }, async (transport) => {
+    const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "fusa-search-")));
+    cleanups.push(() => removeTreeWithRetry(dir));
+    const { hubSock, hubBinDir: binDir } = resolveHubPaths({}, dir);
+    let endpoint = hubSock;
+    const ledger = new FakeHubLedger();
+    const tokens = createSessionTokens();
+    const app = createAgentApi({ ledger, tokens, boundSocketPath: () => endpoint });
+    cleanups.push(() => app.close());
+    const requests: string[] = [];
+    let mode: "ok" | "drop" | "legacy" = "ok";
+    app.server.prependListener("request", (req) => requests.push(`${req.method} ${req.url}`));
+    app.addHook("preHandler", async (req, reply) => {
+      if (req.url !== "/hub/cli") return;
+      if (mode === "legacy") return reply.code(404).send({});
+      // Drop only the outer response after the inner search has completed.
+      if (mode === "drop") reply.raw.end = () => reply.raw.destroy();
+    });
+    if (transport === "pipe") {
+      expect(isWindowsNamedPipe(endpoint)).toBe(true);
+      await app.listen({ path: endpoint });
+    } else {
+      endpoint = (await app.listen({ host: "127.0.0.1", port: 0 })).replace("http:", "tcp:");
+    }
+
+    const token = tokens.issue(77);
+    const hub = installHubShim({ binDir });
+    const run = async (args: string[], routes: string[], calls: number) => {
+      const result = await runChildAsync(hub, args, {
+        env: { ...process.env, [ENV_HUB_TOKEN]: token, [ENV_HUB_SOCK]: endpoint },
+      });
+      expect.soft(requests.splice(0)).toEqual(routes);
+      expect.soft(ledger.calls.splice(0).map(call => call.command)).toEqual(Array(calls).fill("search"));
+      expect(result.stderr.includes(token)).toBe(false);
+      return result;
+    };
+    const search = ["search", "term"];
+    const direct = ["POST /hub/cli", "POST /v1/search"];
+    const config = join(binDir, "hub.json");
+    const { node, main } = JSON.parse(readFileSync(config, "utf8"));
+    writeFileSync(config, JSON.stringify({ node, main }));
+    expect((await run(search, ["POST /v1/search"], 1)).status).toBe(0);
+    installHubShim({ binDir });
+    expect((await run(["search", "--", "--help"], direct, 1)).status).toBe(0);
+    for (const args of [["help", "search"], ["search", "--help"], ["search", "term", "-h"]]) {
+      const help = await run(args, [], 0);
+      expect(help.status).toBe(0);
+      expect(help.stdout).toContain("hub search");
+    }
+    mode = "drop";
+    const lost = await run(search, direct, 1);
+    expect.soft(lost.status).toBe(3);
+    expect.soft(lost.stderr).toContain("可能已经执行");
+    mode = "legacy";
+    const unsupported = await run(search, ["POST /hub/cli"], 0);
+    expect.soft(unsupported.status).toBe(3);
+    expect.soft(unsupported.stderr).toContain("升级或重启");
+  });
+
   it("cmd / pwsh / Git Bash 调用 hub.exe 传递特殊元字符、中文、emoji 与多行 stdin 逐字节无损；Git Bash 下 /model 参数报可读中文错", { timeout: 30_000 }, async () => {
     const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "fusa-pipe-hub-")));
     cleanups.push(() => removeTreeWithRetry(dir));
@@ -262,5 +321,17 @@ describe.runIf(process.platform === "win32")("Windows 真机集成：命名管�
     expect(badTokRes.stderr).toContain("HUB_TOKEN=present");
     expect(badTokRes.stderr).toContain("hub_token_invalid_chars");
     expect(badTokRes.stderr).not.toContain("canary_bad");
+
+    const env = { ...process.env, [ENV_HUB_SOCK]: missingPipe, [ENV_HUB_TOKEN]: canaryToken };
+    const args = ["search", "term"];
+    const fallback = await runChildAsync(installHubShim({ binDir: dir }), args, { env });
+    expect(fallback.status).toBe(3);
+    expect(fallback.stderr).toContain("连不上守护进程");
+    const blocked = installHubShim({ binDir: dir, nodePath: join(dir, "missing-node.exe") });
+    const denied = await runChildAsync(blocked, args, { env });
+    expect(denied.status).toBe(4);
+    expect(denied.stderr).toContain("启动");
+    expect(denied.stderr).toContain("stage=connect_named_pipe");
+    expect(denied.stderr).not.toContain(canaryToken);
   });
 });

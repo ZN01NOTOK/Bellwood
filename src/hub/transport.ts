@@ -1,7 +1,7 @@
 import { Agent, request, type AgentOptions, type ClientRequest } from "node:http";
 import type { Readable } from "node:stream";
 import { checkHubLimitAmount, formatHubLimitViolations } from "../shared/hub-limits.ts";
-import { UsageError } from "./args.ts";
+import { UsageError } from "./options.ts";
 
 export const TIMEOUT_REASON = "超时";
 

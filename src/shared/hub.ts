@@ -37,6 +37,7 @@ import type { AgentVendor, VendorAvailability } from "./vendors.ts";
 import { API_ERRORS } from "./errors.ts";
 import { LEDGER_ERROR_HTTP_STATUS } from "./ledger.ts";
 import { HUB_COMMAND } from "./names.ts";
+import { SEARCH_SCOPES } from "./search-input.ts";
 import type { LedgerErrorCode } from "./ledger.ts";
 import type { MemoryFinding } from "./memory-audit.ts";
 import type { RemoveWorkerRoleResult, SetWorkerRoleResult, WorkerRoleDetail, WorkerRoleView } from "./worker-roles.ts";
@@ -184,11 +185,8 @@ export function hubCommandAllowed(role: AgentRole, command: HubCommand, workerKi
 export const SELF_RELOAD_AGENT_PATH = "/v1/self.reload";
 export const SELF_RELOAD_UNSUPPORTED_MESSAGE = "这台守护进程不是由 Bellwood 应用或 systemd 拉起的，退出后没人自动重启，不能热重启；请手动重启";
 
-export function hubPath(command: HubCommand): string {
-  return `/v1/${command}`;
-}
-
-export const SEARCH_SCOPES = ["all", "user", "chat", "workers"] as const;
+export { hubPath, HUB_EXIT } from "./hub-protocol.ts";
+export { SEARCH_SCOPES };
 export type SearchScope = (typeof SEARCH_SCOPES)[number];
 
 export interface HubArgsMap {
@@ -686,8 +684,6 @@ export const HUB_ERROR_HTTP_STATUS: Readonly<Record<HubErrorCode, number>> = {
 export type HubResponse<C extends HubCommand = HubCommand> =
   | { ok: true; text: string; data: HubData<C> }
   | { ok: false; code: HubErrorCode; message: string };
-
-export const HUB_EXIT = { ok: 0, rejected: 1, usage: 2, unreachable: 3, internal: 4 } as const;
 
 export const HUB_TOKEN_BYTES = 32;
 

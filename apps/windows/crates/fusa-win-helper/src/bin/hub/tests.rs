@@ -391,3 +391,102 @@ fn direct_pipe_falls_back_to_hub_session_grant_only_when_hub_token_missing_or_em
         DirectPipeOutcome::Exit(code) => panic!("expected Fallback, got Exit({code})"),
     }
 }
+
+#[test]
+fn search_help_and_connection_failures_can_use_node() {
+    for args in ["search --help", "search term -h", "help search"] {
+        let outcome = try_direct_pipe_with(
+            &args.split_whitespace().map(String::from).collect::<Vec<_>>(),
+            ".",
+            |_| unreachable!(),
+            || unreachable!(),
+            |_, _, _| unreachable!(),
+            (&mut Vec::new(), &mut Vec::new()),
+        );
+        assert!(matches!(
+            outcome,
+            DirectPipeOutcome::Fallback(DirectPipeFailure::SkippedHelp)
+        ));
+    }
+    let outcome = try_direct_pipe_with(
+        &["search".into(), "term".into()],
+        ".",
+        search_env,
+        || unreachable!(),
+        |ep, _, _| {
+            Err(DirectPipeFailure::ConnectNamedPipe {
+                endpoint: ep.display_endpoint(),
+                source: io::ErrorKind::NotFound.into(),
+            })
+        },
+        (&mut Vec::new(), &mut Vec::new()),
+    );
+    let DirectPipeOutcome::Fallback(failure) = outcome else {
+        panic!("expected Node fallback before sending");
+    };
+    let message = format_spawn_failure_diagnostic(
+        Ok(Path::new("hub.exe")),
+        &HubShimConfig {
+            node: "node.exe".into(),
+            main: "main.ts".into(),
+            direct_pipe: true,
+        },
+        &io::ErrorKind::PermissionDenied.into(),
+        HubEnvSummary {
+            hub_sock: EnvPresence::Present,
+            hub_token: EnvPresence::Present,
+            hub_session_grant: EnvPresence::Missing,
+        },
+        &failure,
+    );
+    assert!(message.contains("PermissionDenied"));
+    assert!(message.contains("stage=connect_named_pipe"));
+}
+
+fn search_env(key: &str) -> Result<String, env::VarError> {
+    match key {
+        "HUB_SOCK" => Ok(r"\\.\pipe\test-hub".into()),
+        "HUB_TOKEN" => Ok("test".into()),
+        _ => Err(env::VarError::NotPresent),
+    }
+}
+
+#[test]
+fn search_never_falls_back_after_sending() {
+    for args in [
+        "search -- --help --stdin",
+        "--scope user search term",
+        "--scope=chat search term",
+        "-- search term",
+    ] {
+        for reply in [
+            Err(io::ErrorKind::TimedOut),
+            Err(io::ErrorKind::UnexpectedEof),
+            Ok((404, Vec::new())),
+            Ok((200, b"invalid".to_vec())),
+        ] {
+            let mut stderr = Vec::new();
+            let outcome = try_direct_pipe_with(
+                &args.split_whitespace().map(String::from).collect::<Vec<_>>(),
+                ".",
+                search_env,
+                || unreachable!(),
+                |ep, _, _| {
+                    reply.map_err(|kind| DirectPipeFailure::PipeHttpIo {
+                        endpoint: ep.display_endpoint(),
+                        source: kind.into(),
+                    })
+                },
+                (&mut Vec::new(), &mut stderr),
+            );
+            assert!(matches!(outcome, DirectPipeOutcome::Exit(1 | 3)));
+            assert!(String::from_utf8_lossy(&stderr).contains("可能已经执行"));
+        }
+    }
+    assert!(!is_search_invocation(&[
+        "--title".into(),
+        "search".into(),
+        "worker".into(),
+        "start".into(),
+    ]));
+}

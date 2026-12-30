@@ -10,6 +10,7 @@ const HUB_LIMIT_SOURCES = [
   "src/hub/registry-dispatch.ts",
   "src/hub/usage.ts",
   "src/hub/parse-core.ts",
+  "src/hub/parse-search.ts",
   "src/hub/parse-worker.ts",
   "src/hub/parse-router.ts",
   "src/hub/parse-graph.ts",

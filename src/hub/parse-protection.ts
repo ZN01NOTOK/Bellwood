@@ -1,9 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { idOf, type Options } from "./args.ts";
+import { idOf, startProtectionFlags, type Options } from "./options.ts";
 
-export const startProtectionFlags = [
-  "review-branch", "expect-commit", "review-local", "review-remote", "review-pr", "takeover", "workspace-revision", "slot",
-] as const;
+export { startProtectionFlags } from "./options.ts";
 
 export function protectionFields(v: Options): Record<string, unknown> & { requestId?: string } {
   if (!startProtectionFlags.some(flag => v[flag] !== undefined)) return {};

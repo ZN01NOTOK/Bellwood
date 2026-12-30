@@ -121,6 +121,13 @@ async function prepareCommand(io: HubIo, parsed: Parsed, required: Protection[],
       io.stderr.write("目标设备不支持结果跟进，请升级后重试。未发送操作请求。\n");
       return HUB_EXIT.rejected;
     }
+    if (required.includes("workerSearch")) {
+      if (probed.turnId == null) {
+        io.stderr.write("--search 需要主人发起的当前项目经理轮次。未发送派工请求。\n");
+        return HUB_EXIT.rejected;
+      }
+      body.turnId = probed.turnId;
+    }
     if (follow && probed.turnId != null) body.turnId = probed.turnId;
   }
   if (parsed.textSource !== null && parsed.textField !== undefined) {

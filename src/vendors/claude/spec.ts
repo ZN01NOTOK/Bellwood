@@ -139,6 +139,7 @@ export default defineVendor({
     // A finished run_in_background command pushes task_notification and wakes the agent.
     backgroundWake: true,
     readonly: "settings",
+    readonlyHubUnavailable: ["linux"],
     systemPrompt: "resident",
     skills: "native",
     isolation: { skill: "session", mcp: "session", connector: "session" },

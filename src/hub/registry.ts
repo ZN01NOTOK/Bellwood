@@ -143,6 +143,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     id: "search", category: "core", group: "search", cli: "search",
     summary: "搜索对话原话、历代交接和 Worker 记录，或按消息号查上下文",
     usage: `  ${hub} search <关键词…> [--scope ${SEARCH_SCOPES.join("|")}] [--limit N]
+                                                          普通 Worker 仅在派工时获 --search 授权后可用。
                                                           在对话原话、交接和 Worker（含已收工）的标题、任务说明、汇报里搜：
                                                           任一说法命中，原词优先，再看分词和词形扩展，按相关性排序（默认 ${HUB_SEARCH_DEFAULT_LIMIT} 条）
   ${hub} search --at <消息号> [--around N]                  按消息号看该条正文及前后各 N 条上下文（默认前后各 ${HUB_SEARCH_DEFAULT_AROUND} 条；0 只看该条）
@@ -336,7 +337,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     action: "start",
     cli: "worker start",
     summary: "派一个 Worker（或绑定任务图节点换人接手）",
-    usage: `  ${hub} worker start --title <标题> [--queue <队名>] [--group <事项名>] [--role <角色>] [--vendor ${AGENT_VENDORS.join("|")}] [--model <模型>] [--effort ${ALL_EFFORTS.join("|")}] [--clear-effort] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-outer-sandbox] [--no-worktree] [--node <节点> [--graph <图编号>]] --stdin
+    usage: `  ${hub} worker start --title <标题> [--search] [--queue <队名>] [--group <事项名>] [--role <角色>] [--vendor ${AGENT_VENDORS.join("|")}] [--model <模型>] [--effort ${ALL_EFFORTS.join("|")}] [--clear-effort] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-outer-sandbox] [--no-worktree] [--node <节点> [--graph <图编号>]] --stdin
                                                           派一个 Worker，任务说明从标准输入读（--role 指定项目 Worker 角色，派发时锁定版本；--max-time 时间预算，默认 30m，从派活时起算、重启不重置，超了叫醒项目经理、不打断 Worker；
                                                           --caps 外接能力：inherit 照项目能力设置挂（默认），none 一个不带，custom 只挂 --allow 点名的
                                                           skill:<名>、mcp:<名>、connector:<厂商>:<编号>（项目里关掉的点名了也挂不上，可用 ${hub} caps 查看）；读写文件、终端和 hub 永远都在；
@@ -345,6 +346,8 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
                                                           任务组派工、独立审查、排队派工或建组可指定 --request-id <重试号，仅英文字母、数字、点、下划线或短横线>，超时用原号原参数重试。查组和整理用 ${hub} help group。
                                                           --group-id 派工遇到提醒时尚未派出。决定继续就重跑原命令，保持参数和标准输入不变，带上提醒里的 --request-id <原请求号> 和 --confirm-start <确认标识>，各写一次。
                                                           --group <事项名> 只给独立 Worker 记录事项名，可用 ${hub} worker list 或 ${hub} worker show <编号> 查看。同名不传递上下文，也不影响执行。
+                                                          --search 仅主人当前轮次可为新普通 Worker 开通本项目历史检索，默认关闭。不能与排队、任务图、独立审查、接手或取消外层沙箱同用。收工、换代、归档或守护进程重启后失效，重试不续权。
+                                                          任务里可以写「请查项目历史，核对原话和后续改口，汇报时附原文和消息号。」
                                                           --queue <队名>（1～32 个小写字母、数字或 -）主动串行：本项目内同队的 Worker 按派工成功的先后排队，前一个收工（含取消或失败收工）后才自动开工下一个；汇报后没收工就一直等。排队期间不建目录、不跑准备命令、不发任务、不计时，取消用 worker end。下一个要看前一个的结果再定时，先别派。同队不保证不会同时用同一目录或设备。
   ${hub} worker start --title <标题> --review-branch <分支> --expect-commit <完整提交号> [--review-local | --review-remote <远端> [--review-pr <地址>]] --stdin
                                                           独立审查只读检出指定版本，不运行准备命令。未指定范围时，没有远端就查本地，能确定唯一远端就查该远端，否则请明确选择。指定 PR 时同时指定远端。
@@ -356,7 +359,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
                                                           手动开工或换人接手。节点已有 brief 或有 Worker 经手时，可省略 --title 和 --stdin，正文可补充说明。
                                                           节点上还挂着没收工的旧 Worker 会先按“没做完”收工，新 Worker 接着用前任的 worktree 和分支，
                                                           第一条消息自动带最近几个前任的汇报、最后的文字、最后几步操作和原始记录路径`,
-    allowedFlags: ["queue", "review-branch", "expect-commit", "review-local", "review-remote", "review-pr", "title", "group", "new-group", "group-id", "include", "request-id", "confirm-start", "role", "vendor", "model", "effort", "clear-effort", "max-time", "readonly", "caps", "allow", "no-outer-sandbox", "no-worktree", "node", "graph", "stdin"],
+    allowedFlags: ["search", "queue", "review-branch", "expect-commit", "review-local", "review-remote", "review-pr", "title", "group", "new-group", "group-id", "include", "request-id", "confirm-start", "role", "vendor", "model", "effort", "clear-effort", "max-time", "readonly", "caps", "allow", "no-outer-sandbox", "no-worktree", "node", "graph", "stdin"],
     minPositionals: 0,
     maxPositionals: 0,
   }),

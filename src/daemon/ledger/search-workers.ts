@@ -39,13 +39,13 @@ function project(row: Entry) {
   return { body: searchableAttachmentText(body), direct: delivered({ status: row.status, meta }) ? excerpt(meta.directChatSummary) : undefined };
 }
 
-export function* tasks(db: Db, conversation: number, ceiling: number, only?: number) {
+export function* tasks(db: Db, conversation: number, ceiling: number, project: number | undefined, only?: number) {
   let previous = (only ?? 1) - 1;
   while (previous < ceiling) {
     const rows = db.all<{ id: number }>(
       `SELECT id FROM workers WHERE kind='task' AND pm_conversation_id=?
         AND pm_id=(SELECT pm_id FROM conversations WHERE id=? AND kind='pm')
-        AND id>? AND id<=? ORDER BY id LIMIT ?`, conversation, conversation, previous, only ?? ceiling, HUB_SEARCH_READ_BATCH);
+        AND (? IS NULL OR project_id=?) AND id>? AND id<=? ORDER BY id LIMIT ?`, conversation, conversation, project ?? null, project ?? null, previous, only ?? ceiling, HUB_SEARCH_READ_BATCH);
     if (!rows.length) break;
     for (const { id } of rows) {
       const worker = db.get<Task>("SELECT id,title,task,status,created_at FROM workers WHERE id=?", id)!;

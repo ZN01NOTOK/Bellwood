@@ -6,6 +6,7 @@ export { startProtectionFlags } from "./options.ts";
 export function protectionFields(v: Options): Record<string, unknown> & { requestId?: string } {
   if (!startProtectionFlags.some(flag => v[flag] !== undefined)) return {};
   const fields: Record<string, unknown> & { requestId: string } = { requestId: v["request-id"] ?? randomUUID() };
+  if (v.search) fields.search = true;
   if (v.slot !== undefined) fields.slot = v.slot;
   if (v.takeover !== undefined || v["workspace-revision"] !== undefined) {
     fields.takeover = {

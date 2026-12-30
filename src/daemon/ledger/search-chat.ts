@@ -1,3 +1,4 @@
+import type { Reader } from "./search-cursor.ts";
 import { win32 } from "node:path";
 import { ATTACHMENTS_HEADING, attachmentsOf, splitAgentText, type Attachment } from "../../shared/attachments.ts";
 import { askOf, isHandoverTraffic, systemEventOf, type AskMeta, type Message, type TaskDecision } from "../../shared/domain.ts";
@@ -118,7 +119,7 @@ function verifiedNote(m: Message, ask: AskMeta, notice: Message): string | undef
   }
 }
 
-function plain(m: Message, pm: boolean): SearchChat | null {
+function plain(m: Message, access: Reader["access"]): SearchChat | null {
   const base = { id: m.id, createdAt: m.createdAt, text: m.text };
   if (m.sender === "user") {
     const text = withNames(m.text, attachmentsOf(m));
@@ -130,9 +131,9 @@ function plain(m: Message, pm: boolean): SearchChat | null {
     return { ...base, where: "user", text, userText: text };
   }
   if (!m.text.trim()) return null;
-  if (m.sender === "agent") return { ...base, where: "pm" };
+  if (m.sender === "agent") return { ...base, where: "pm", ...(access === "task" && { label: "项目经理" }) };
   if (systemEventOf(m)?.event === "session.renewed") return { ...base, where: "handover" };
-  if (pm && delivered(m) && noticeRef(m)) {
+  if (access !== "side_chat" && delivered(m) && noticeRef(m)) {
     return { ...base, where: "pm", noticeId: m.id, label: `${UNKNOWN}（原卡关联不可确认，可能重复）`, text: searchableAttachmentText(m.text) };
   }
   return null;
@@ -236,7 +237,7 @@ const cardLabels = {
   status: "状态",
 } as const;
 
-function answerOf(card: Card, pm: boolean): SearchChat["answer"] {
+function answerOf(card: Card, access: Reader["access"]): SearchChat["answer"] {
   const { m, ask, item, step, notice } = card;
   const status = item ? routerAskStatus(item) : stepAskStatus(ask, m.updatedAt);
   if (status.state !== "answered" || ask.closed) return;
@@ -246,11 +247,11 @@ function answerOf(card: Card, pm: boolean): SearchChat["answer"] {
   const anchor = ask.gateRef ? saved?.after : notice?.id;
   const choice = item?.resolution ? status.choice : ask.chosenOption;
   const note = ask.gateRef || item ? status.note : null;
-  const shown = pm && notice && delivered(notice) ? notice : undefined;
-  const verified = shown && !item ? verifiedNote(m, ask, shown) : undefined;
-  const detail = note && pm ? searchableAttachmentText(note) : verified ?? "";
+  const shown = access !== "side_chat" && notice && delivered(notice) ? notice : undefined;
+  const verified = shown && (!item || access === "task") ? verifiedNote(m, ask, shown) : undefined;
+  const detail = note && access === "pm" ? searchableAttachmentText(note) : verified ?? "";
   const unparsed = shown && !item && verified === undefined ? `${cardLabels.raw}：\n${searchableAttachmentText(shown.text)}` : "";
-  const hint = !pm && note ? cardLabels.hint :
+  const hint = access !== "pm" && note && !detail ? (access === "task" ? "有补充说明，请项目经理核实" : cardLabels.hint) :
     !detail && !unparsed && ask.answerNote ? cardLabels.missing : "";
   const source = by === "user" ? "用户答复" : by === "pm" ? "PM 定案" : UNKNOWN;
   const time = at === undefined ? "时间待核实" : new Date(at).toISOString();
@@ -260,11 +261,11 @@ function answerOf(card: Card, pm: boolean): SearchChat["answer"] {
   return { text, source, label, words: [choice, detail].filter(Boolean).join("\n"), by, at, anchor, afterMessage: ask.gateRef !== undefined };
 }
 
-function projectCard(card: Card, pm: boolean): SearchChat {
+function projectCard(card: Card, access: Reader["access"]): SearchChat {
   const { m, ask, item, notice } = card;
   const approval = ask.appApprovalRef || ask.sandboxApprovalRef;
   const closed = ask.closed || item?.status === "superseded";
-  const answer = approval || ask.blockerRef ? undefined : answerOf(card, pm);
+  const answer = approval || ask.blockerRef ? undefined : answerOf(card, access);
   const choice = item?.resolution ? item.resolution.chosenOption : ask.chosenOption;
   const status = approval ? approvalStatusLabel(ask, card.approval) : closed ? approvalLabels.closed :
     answer || ask.answered ? cardLabels.answered : approvalLabels.pending;
@@ -280,13 +281,13 @@ function projectCard(card: Card, pm: boolean): SearchChat {
   const text = [m.text, ...options, `${cardLabels.status}：${status}`].join("\n");
   return {
     id: m.id, where: "pm", label: `提问（${new Date(m.createdAt).toISOString()}${rejected}）`, createdAt: m.createdAt, text, answer,
-    lookup: answer && lookup !== undefined ? `${HUB_COMMAND} ask show ${lookup}` : undefined,
-    noticeId: answer && pm && notice && delivered(notice) ? notice.id : undefined,
+    lookup: access !== "task" && answer && lookup !== undefined ? `${HUB_COMMAND} ask show ${lookup}` : undefined,
+    noticeId: answer && access !== "side_chat" && notice && delivered(notice) ? notice.id : undefined,
   };
 }
 
-export function searchChatPage(db: Db, rows: MessageDbRow[], pm: boolean, resolveLinks = true): SearchChat[] {
-  const messages = rows.map(toMessage).filter(visible);
+export function searchChatPage(db: Db, rows: MessageDbRow[], access: Reader["access"], resolveLinks = true): SearchChat[] {
+  const messages = rows.filter(row => access !== "task" || row.worker_id === null).map(toMessage).filter(visible);
   const cards = new Map<number, Card>();
   for (const m of messages) {
     const ask = askOf(m);
@@ -301,13 +302,13 @@ export function searchChatPage(db: Db, rows: MessageDbRow[], pm: boolean, resolv
   }
   const results = messages.flatMap(m => {
     const card = cards.get(m.id);
-    return (card ? projectCard(card, pm) : plain(m, pm)) ?? [];
+    return (card ? projectCard(card, access) : plain(m, access)) ?? [];
   });
-  if (resolveLinks && pm) linkNotices(db, messages, results);
+  if (resolveLinks && access !== "side_chat") linkNotices(db, messages, results, access);
   return results;
 }
 
-function linkNotices(db: Db, messages: Message[], results: SearchChat[]): void {
+function linkNotices(db: Db, messages: Message[], results: SearchChat[], access: Reader["access"]): void {
   const linked = new Map<number, SearchChat>();
   for (const card of results) {
     if (card.answer && card.noticeId) linked.set(card.noticeId, card);
@@ -323,7 +324,7 @@ function linkNotices(db: Db, messages: Message[], results: SearchChat[]): void {
       JOIN messages m ON m.id = coalesce(j.value ->> 'id', i.ask_message_id)
      WHERE m.conversation_id = ? AND m.sender = 'agent'`,
     JSON.stringify(refs), messages[0]!.conversationId);
-  for (const card of searchChatPage(db, rows, true, false)) {
+  for (const card of searchChatPage(db, rows, access, false)) {
     if (card.answer && card.noticeId) linked.set(card.noticeId, card);
   }
   for (const notice of results) {

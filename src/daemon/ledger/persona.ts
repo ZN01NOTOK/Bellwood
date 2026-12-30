@@ -1,4 +1,4 @@
-import { forgetSearch } from "./search-cursor.ts";
+import { forgetSearch, revokeProjectSearch } from "./search-cursor.ts";
 import { lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { normalizePathForComparison, unlinkDirectoryLinkSync } from "../platform/index.ts";
@@ -715,6 +715,7 @@ export function createLedgerPersona(
       }
       const t = now();
       db.run("INSERT INTO pm_archives (pm_id, archived_at) VALUES (?, ?)", pmId, t);
+      p.after.push(() => revokeProjectSearch(ctx, pmId));
       db.run("DELETE FROM memory_audit_state WHERE pm_id = ?", pmId);
       const conv = privateConversation(pmId);
       if (conv !== null) {

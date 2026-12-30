@@ -23,7 +23,7 @@ function compare(a: Position, b: Position) {
 
 function lookup(db: Db, reader: Reader, id: number) {
   const rows = db.all<MessageDbRow>("SELECT * FROM messages WHERE conversation_id=? AND id=?", reader.conversation, id);
-  const [row] = searchChatPage(db, rows, reader.pm);
+  const [row] = searchChatPage(db, rows, reader.access);
   if (!row) throw fail("not_found", "该消息不可查阅");
   return row;
 }
@@ -80,7 +80,7 @@ export function* contextEvents(db: Db, reader: Reader, state: SearchWindow, at: 
     if (around) {
       const left = anchor?.[1] === 1 ? center : center - 1;
       for (const batch of scan(db, reader, before ? 1 : center + 1, before ? left : state.ceiling, before)) {
-        for (const row of searchChatPage(db, batch, reader.pm)) {
+        for (const row of searchChatPage(db, batch, reader.access)) {
           if (row.id === card.noticeId) continue;
           if (answer && row.id === at) row.answer = undefined;
           items.push(row);
@@ -197,7 +197,7 @@ export function* buildView(db: Db, reader: Reader, state: SearchWindow, proof: P
   // An earlier question can still have a reply in this interval.
   const ordinaryFrom = "at" in query ? start : start + 1;
   for (const rows of scan(db, reader, 1, ceiling, false, ordinaryFrom, owner)) {
-    for (const row of searchChatPage(db, rows, reader.pm)) {
+    for (const row of searchChatPage(db, rows, reader.access)) {
       const included = "at" in query ? row.id >= start : row.id > start;
       if (included && !row.original && (!owner || row.userText)) {
         hash.update(JSON.stringify([row.id, row.createdAt, row.where, row.label, row.text]));
@@ -257,7 +257,7 @@ export function* hasUpdates(db: Db, reader: Reader, ceiling: number, owner: bool
   const last = db.get<{ id: number }>(
     "SELECT id FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT 1", reader.conversation)?.id ?? 0;
   for (const rows of scan(db, reader, ceiling + 1, last, false, ceiling + 1, owner)) {
-    if (searchChatPage(db, rows, reader.pm).some(row => !owner || row.userText || row.answer?.by === "user")) return true;
+    if (searchChatPage(db, rows, reader.access).some(row => !owner || row.userText || row.answer?.by === "user")) return true;
     yield;
   }
 }

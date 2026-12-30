@@ -22,12 +22,14 @@ export type ReviewPr = z.infer<typeof reviewPr>;
 const id = z.number().int().positive();
 const takeover = z.strictObject({ fromWorkerId: id, workspaceRevision: id });
 export type StartProtection = {
+  search?: true;
+  turnId?: number;
   review?: z.infer<typeof reviewRequest> | z.infer<typeof reviewTarget>;
   takeover?: z.infer<typeof takeover>;
   slot?: string;
 };
 export type EndProtection = { keepWorktree?: true; requestId?: string };
-export type Protection = "review" | "takeover" | "resourceClaims";
+export type Protection = "review" | "takeover" | "resourceClaims" | "workerSearch";
 
 export function missingProtections(required: Protection[], capabilities?: WorkCapabilities): Protection[] {
   return required.filter(key => capabilities?.version !== 1 || capabilities[key] !== true);
@@ -42,12 +44,18 @@ export function workerProtections(command: string, body: Record<string, unknown>
   if (command === "worker.end" && has("keepWorktree")) {
     return body.keepWorktree === true && requestId.safeParse(body.requestId).success ? ["takeover"] : "保留目录须同时提供 keepWorktree 和有效请求号";
   }
-  if (command !== "worker.start" || !["review", "takeover", "slot"].some(has)) return [];
+  if (command !== "worker.start" || !["review", "takeover", "slot", "search"].some(has)) return [];
   if (!requestId.safeParse(body.requestId).success) return "保护请求需要有效的 --request-id";
   if (has("node") || has("graphId")) return "独立保护不能与 --node 或 --graph 同用";
   if (has("review") && has("takeover")) return "审查和接手不能同时使用";
   if ((has("review") || has("takeover")) && (body.noWorktree || body.noOuterSandbox)) return "审查和接手需要独立工作目录和外层沙箱";
   const required: Protection[] = [];
+  if (has("search")) {
+    if (body.search !== true || has("review") || has("takeover") || has("queue") || body.noOuterSandbox) {
+      return "--search 仅可用于保留外层沙箱、立即开工的新普通 Worker";
+    }
+    required.push("workerSearch");
+  }
   if (has("review")) {
     if (body.readonly === false) return "独立审查只能使用只读 Worker";
     if (!reviewRequest.safeParse(body.review).success && !reviewTarget.safeParse(body.review).success) return "请核对审查分支、完整提交号和核验范围";

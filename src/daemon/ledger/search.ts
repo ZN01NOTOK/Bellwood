@@ -39,11 +39,13 @@ function boundary(ctx: LedgerContext, reader: Reader, workers: boolean) {
   const last = ctx.db.get<{ id: number }>("SELECT max(id) id FROM messages WHERE conversation_id=?", conversation)!.id ?? 0;
   if (!workers) return { ceiling: last, worker: 0 };
   const worker = ctx.db.get<{ id: number }>(
-    "SELECT max(id) id FROM workers WHERE pm_conversation_id=? AND kind='task'", conversation)!.id ?? 0;
-  const receipt = reader.pm && ctx.db.get<{ id: number }>(
+    "SELECT max(id) id FROM workers WHERE pm_conversation_id=? AND kind='task' AND (? IS NULL OR project_id=?)",
+    conversation, reader.project ?? null, reader.project ?? null)!.id ?? 0;
+  const receipt = reader.access !== "side_chat" && ctx.db.get<{ id: number }>(
     `SELECT max(m.id) id FROM task_group_requests q JOIN workers w ON w.id=q.worker_id AND w.pm_id=q.pm_id
      JOIN messages m ON m.dedupe_key='pm:'||q.pm_id||':send:'||q.request_id AND m.worker_id=w.id
-     WHERE q.pm_id=(SELECT pm_id FROM conversations WHERE id=?) AND q.group_id IS NULL AND w.kind='task'`, conversation)?.id;
+     WHERE q.pm_id=(SELECT pm_id FROM conversations WHERE id=?) AND q.group_id IS NULL AND w.kind='task'
+       AND (? IS NULL OR w.project_id=?)`, conversation, reader.project ?? null, reader.project ?? null)?.id;
   return { ceiling: Math.max(last, receipt || 0), worker };
 }
 
@@ -84,7 +86,7 @@ function* keywordsPage(
     uncertain && "另有决定人未确认的拍板记录，请用 --scope chat 核实。",
     total ? `搜到 ${total} 处（直接 ${direct}，扩展 ${total - direct}）。${labels}` : `没有搜到匹配记录。${labels}`,
     scope !== "workers" && `按号核对：${HUB_COMMAND} search --at <编号>。浏览：${HUB_COMMAND} search --scope ${scope === "user" ? "user" : "chat"}`,
-    (scope === "workers" || scope === "all") && `核对任务或汇报：${HUB_COMMAND} worker show <编号> --task 或 --report <轮次>`,
+    reader.access !== "task" && (scope === "workers" || scope === "all") && `核对任务或汇报：${HUB_COMMAND} worker show <编号> --task 或 --report <轮次>`,
   ].filter(Boolean).join("\n");
   const more = `本页输出已达上限，继续：${HUB_COMMAND} search --cursor `;
   const update = "此后有新增记录，请重新查询查看更新。";
@@ -119,12 +121,12 @@ function* keywordsPage(
 
 export function runLedgerSearch(
   ctx: LedgerContext,
-  caller: { id: number; generation: number; pmId: PmId; role: AgentRole },
+  caller: { id: number; generation: number; pmId: PmId; role: AgentRole; searchGrant?: { conversation: number; project: number } },
   args: HubArgs<"search">,
   deadline = Infinity,
 ) {
   function authorize() {
-    const conversation = pmConversationIdOf(ctx, caller.pmId);
+    const conversation = caller.searchGrant?.conversation ?? pmConversationIdOf(ctx, caller.pmId);
     if (!ctx.db.get(
       `SELECT 1 FROM agent_sessions s LEFT JOIN workers w ON w.id=s.worker_id
        WHERE s.id=? AND s.status!='ended' AND (s.worker_id IS NULL OR w.status!='ended')
@@ -135,9 +137,9 @@ export function runLedgerSearch(
     if (conversation === null) throw fail("not_found", "当前对话不可查阅");
     return conversation;
   }
-  const pm = caller.role === "pm";
+  const access = caller.role === "pm" ? "pm" : caller.searchGrant ? "task" : "side_chat";
   const conversation = authorize();
-  const reader = { session: caller.id, generation: caller.generation, conversation, pm };
+  const reader: Reader = { session: caller.id, generation: caller.generation, conversation, access, project: caller.searchGrant?.project };
   const pages = pagination(ctx, reader);
   let state: KeywordWindow | SearchWindow;
   let continuation = false;

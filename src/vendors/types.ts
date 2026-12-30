@@ -69,6 +69,7 @@ export interface VendorBuiltInSandboxSpec {
 interface VendorCapabilities {
   backgroundWake: boolean;
   readonly: "settings" | "driver" | "os_sandbox";
+  readonlyHubUnavailable?: readonly SandboxPlatform[];
   // resident: survives vendor compaction; first_message: prepended to the first user message.
   systemPrompt: "resident" | "first_message";
   skills: "native" | "read_file";

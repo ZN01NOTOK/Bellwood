@@ -1,9 +1,8 @@
-import type { GroupEvent, GroupMember, GroupReport, WorkerEndOutcome, WorkerFailure } from "../../../../shared/task-groups.ts";
+import type { GroupEvent, GroupMember, GroupReport, WorkerEndState, WorkerFailure } from "../../../../shared/task-groups.ts";
 import { cleanWorkerTitle } from "../../../format.ts";
 import type { WorkerEntry } from "../../../selectors.ts";
 import type { TargetState } from "../../../ui/status-glyphs.tsx";
-import { activityFact, endStatus, reportLabel, reportStatus } from "../../../worker-facts.ts";
-import type { EndStatus } from "../../../worker-facts.ts";
+import { activityFact, reportLabel, reportStatus } from "../../../worker-facts.ts";
 import type { WorkStatus } from "../../../work-status.ts";
 import { reviewSuperseded } from "../../../worker-status.ts";
 import { clockOf, timeOrDay } from "./times.ts";
@@ -69,16 +68,16 @@ export function groupFact(workers: readonly WorkerEntry[], status: WorkStatus | 
   return { state, end: working > 0 ? `${working} working` : end };
 }
 
-export const END_MARKS: Readonly<Record<EndStatus, TargetState>> = { done: "done", failed: "error", cancelled: "cancelled" };
+const END_MARKS: Readonly<Record<WorkerEndState, TargetState>> = { done: "done", failed: "error", cancelled: "cancelled" };
 
-/** A Worker that is over, wherever it is listed. */
-export function overFact(report: GroupReport | null | undefined, failure: WorkerFailure | undefined, outcome: WorkerEndOutcome | undefined, time: string): RowFact {
-  const status = endStatus(report, failure, outcome);
-  return { state: END_MARKS[status], end: status === "done" ? time : status === "cancelled" ? "Cancelled" : failureOf(report, failure) };
+/** A Worker that is over, wherever it is listed. An empty ring means that its computer did not say how it ended. */
+export function overFact({ latestReport, failure, endState }: Partial<Pick<GroupMember, "latestReport" | "failure" | "endState">>, time: string): RowFact {
+  if (endState === undefined) return { state: "notDone", end: time };
+  return { state: END_MARKS[endState], end: endState === "done" ? time : endState === "cancelled" ? "Cancelled" : failureOf(latestReport, failure) };
 }
 
-export const endedFact = ({ latestReport, failure, endedAt, outcome }: Pick<GroupMember, "latestReport" | "failure" | "endedAt" | "outcome">, today: number): RowFact =>
-  overFact(latestReport, failure, outcome, endedAt === null ? "" : timeOrDay(endedAt, today));
+export const endedFact = (member: Pick<GroupMember, "latestReport" | "failure" | "endedAt" | "endState">, today: number): RowFact =>
+  overFact(member, member.endedAt === null ? "" : timeOrDay(member.endedAt, today));
 
 export function eventFact(event: GroupEvent, titleOf: (workerId: number) => string | undefined): EventFact {
   const time = clockOf(event.at);

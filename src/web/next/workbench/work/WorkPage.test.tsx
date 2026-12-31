@@ -574,12 +574,12 @@ it("keeps the question during a failed refresh, retries only the failed read and
 });
 
 const finished = (id: number): Extract<HistoryItem, { kind: "worker" }> => ({
-  kind: "worker", workerId: id, conversationId: conversationOf(id), title: `Job ${id}`, finishedAt: Date.now(), outcome: "done", prUrl: "https://example.org/pr",
+  kind: "worker", workerId: id, conversationId: conversationOf(id), title: `Job ${id}`, finishedAt: Date.now(), outcome: "done", endState: "done", prUrl: "https://example.org/pr",
 });
 
 it("fills three recent rows across short pages, then opens Done and shows results by day without PR links", async () => {
   const server = crowd(0, 0);
-  server.completed = [finished(1), { ...finished(2), outcome: "cancelled" }, { ...finished(3), failure: "turn_failed" },
+  server.completed = [finished(1), { ...finished(2), endState: "cancelled" }, { ...finished(3), endState: "failed", failure: "turn_failed" },
     { ...finished(4), finishedAt: new Date().setHours(-1) }];
   server.rowBytes = 40000;
   const { page, actions } = computer(server);
@@ -734,7 +734,7 @@ it("uses only the current computer's live activity for an open search result and
   expect(result).toHaveAccessibleName(/Working/);
   remote.change(() => {
     remote.active = [];
-    remote.ended = [{ ...failed, status: "ended", endedAt: Date.now() }];
+    remote.ended = [{ ...failed, status: "ended", endState: "failed", endedAt: Date.now() }];
   });
   act(() => rereadWork(queryClient, REMOTE, 1));
   await waitFor(() => expect(result).toHaveTextContent("Review failed"));

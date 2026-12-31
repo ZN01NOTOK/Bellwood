@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { workerOpsFixture } from "../src/daemon/ledger/test-helpers.ts";
+import { WORKER_RETENTION_MS } from "../src/shared/limits.ts";
 import type { WorkPage } from "../src/shared/task-groups.ts";
 import { web, workerMarks } from "./worker-marks.ts";
 
@@ -28,6 +29,12 @@ const formatted = (status: string, more = "") => `=== 汇报 ===\n状态: ${stat
 const workerOutcomes = ({ id }: Worker) =>
   f.db.get<{ n: number }>("SELECT count(*) n FROM messages WHERE worker_id=? AND meta->>'$.event' IN ('report','turn_failed')", id)!.n;
 const send = ({ id }: Worker, text: string) => f.hub("worker.send", { workerId: id, text });
+const ask = ({ id }: Worker) => {
+  f.begin(id);
+  f.db.run(`INSERT INTO messages(conversation_id,worker_id,sender,kind,text,meta,dedupe_key,created_at,updated_at)
+    VALUES(?,?,'system','text','Choose',?,'question',?,?)`, f.pm.conversation.id, id, JSON.stringify({ event: "question", workerId: id }), f.now(), f.now());
+  f.end(id);
+};
 const askAsUser = ({ id, workerConversationId }: Worker, text: string) => {
   const messageIds = [f.ledger.postUserMessage({ conversationId: workerConversationId, clientId: text, text }).messageId];
   for (const type of ["message.delivered", "message.processing"] as const) f.emit(id, { type, messageIds, at: f.now() });
@@ -45,10 +52,18 @@ function marksOf({ id }: Worker, reload = false) {
   if (item?.kind !== "worker" || item.workerId !== id || member?.workerId !== id) throw new Error("The Worker is not listed");
   return {
     ...workerMarks(f.ledger, f.pm.pm.id, id, { reload }),
-    done: overFact(item.latestReport, item.failure, item.outcome, "").state,
+    done: overFact(item, "").state,
     member: member.fact.state,
   };
 }
+
+/** An older ledger did not keep how a Worker ended. */
+const forget = ({ id }: Worker) => f.db.run("UPDATE messages SET meta=json_remove(meta,'$.endState') WHERE worker_id=?", id);
+const clean = ({ id }: Worker) => {
+  f.db.run("UPDATE agent_sessions SET status='ended',pid=NULL WHERE worker_id=?", id);
+  f.db.run("UPDATE actions SET status='done'");
+  expect(f.ledger.purgeExpiredWorkerConversations(f.now() + WORKER_RETENTION_MS).purged).toEqual([id]);
+};
 
 const commit = "a".repeat(40);
 it.each<[string, string, (worker: Worker) => void, boolean?]>([
@@ -61,6 +76,8 @@ it.each<[string, string, (worker: Worker) => void, boolean?]>([
   ["reports the commit of its work", "done", (worker) => reply(worker, formatted("做完了", `验证提交: ${commit}\n`)), false],
   ["reports a problem", "done", (worker) => reply(worker, formatted("有问题")), false],
   ["is let go before it answers the work that was added", "cancelled", (worker) => { reply(worker, "Fixed."); send(worker, "Also the tests"); }],
+  ["leaves no words, and is let go before it answers the work that was added", "cancelled", (worker) => { reply(worker, ""); send(worker, "Also the tests"); }],
+  ["leaves no words, and only asks about the work that was added", "cancelled", (worker) => { reply(worker, ""); send(worker, "Also the tests"); ask(worker); }],
   ["is let go before it says anything", "cancelled", () => {}],
   ["fails its turn", "error", (worker) => reply(worker, "Halfway", { ok: false })],
   ["gives up", "error", (worker) => reply(worker, formatted("放弃了")), false],
@@ -74,6 +91,12 @@ it.each<[string, string, (worker: Worker) => void, boolean?]>([
   const said = workerOutcomes(worker) > 0;
   expect(marksOf(worker)).toEqual(said ? { ...listed, chat: mark } : listed);
   expect(marksOf(worker, true)).toEqual(listed);
-  f.db.run("UPDATE messages SET meta=json_remove(meta,'$.finalResult','$.answeredPmInput') WHERE worker_id=?", worker.id);
-  expect(Object.values(marksOf(worker)).every(Boolean)).toBe(true);
+  forget(worker);
+  expect(marksOf(worker, true)).toEqual(listed);
+  clean(worker);
+  expect(marksOf(worker, true)).toEqual(listed);
+  // Cleaned before the end was kept: without words nothing proves an answer any more, and no other mark turns into a check.
+  forget(worker);
+  const left = mark === "done" && work.toString().includes('reply(worker, "")') ? "cancelled" : mark;
+  expect(marksOf(worker, true)).toEqual({ tab: left, list: left, done: left, member: left });
 });

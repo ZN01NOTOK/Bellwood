@@ -679,14 +679,35 @@ describe("审查步骤只查不修", () => {
       const completed = stateOf(graphNow(graph.id).nodes[1]!) === "done";
       if (close === "worker.end" && !completed) ledger.hubCall(lin.sessionId, close, { workerId: wReview });
       if (close === "graph.done" && !completed) ledger.hubCall(lin.sessionId, close, { graphId: graph.id, nodeKey: "review" });
-      const marks = () => workerMarks(ledger, lin.pmId, wReview);
-      const reloaded = () => workerMarks(ledger, lin.pmId, wReview, { reload: true });
-      // 核对没成功却被放行的 PASS，步骤上不再记着，只有汇报原文说得出来。
-      if (close === "worker.end" || (close === "graph.done" && !moved)) expect([close, reloaded()]).toEqual([close, { tab: mark }]);
       ledger.hubCall(lin.sessionId, "graph.cancel", { graphId: graph.id });
       expect(workerRow(wReview).status).toBe("ended");
-      expect([close, marks()]).toEqual([close, { chat: mark, tab: mark }]);
+      const marks = () => [close, workerMarks(ledger, lin.pmId, wReview), workerMarks(ledger, lin.pmId, wReview, { reload: true })];
+      const expected = [close, { chat: mark, tab: mark }, { tab: mark }];
+      expect(marks()).toEqual(expected);
+      db.run("UPDATE messages SET meta=json_remove(meta,'$.endState') WHERE worker_id=?", wReview);
+      expect(marks()).toEqual(expected);
     }
+  });
+
+  it.each([
+    ["完成了这一步", "done", async (id: WorkerId) => { await reportTurn(id, report({ summary: "写好了" })); }],
+    ["汇报有问题", "done", async (id: WorkerId) => { await reportTurn(id, report({ status: "有问题", summary: "缺数据" })); }],
+    ["放弃了", "error", async (id: WorkerId) => { await reportTurn(id, report({ status: "放弃了", summary: "做不了" })); }],
+    ["没开口", "cancelled", async () => {}],
+    ["汇报有问题后又被追派，没再回", "cancelled", async (id: WorkerId) => {
+      await reportTurn(id, report({ status: "有问题", summary: "缺数据" }));
+      ledger.hubCall(lin.sessionId, "worker.send", { workerId: id, text: "用旧数据" });
+    }],
+  ] as const)("任务图里做事的 Worker %s，收工后各处标记一致", async (_name, mark, work) => {
+    const graph = ledger.hubCall(lin.sessionId, "graph.create", { specJson: JSON.stringify({ title: "补文档", goal: "写好文档。", steps: [{ key: "docs", title: "文档", brief: "写" }, { key: "more", title: "收尾", brief: "写" }] }) }).data.graph;
+    const id = graph.nodes[0]!.activeWorkerId!;
+    await runWorktreeCreate(id);
+    await work(id);
+    ledger.hubCall(lin.sessionId, "graph.cancel", { graphId: graph.id });
+    const marks = () => [workerMarks(ledger, lin.pmId, id).tab, workerMarks(ledger, lin.pmId, id, { reload: true }).tab];
+    expect(marks()).toEqual([mark, mark]);
+    db.run("UPDATE messages SET meta=json_remove(meta,'$.endState') WHERE worker_id=?", id);
+    expect(marks()).toEqual([mark, mark]);
   });
 
   it("审查因环境/分支异常无法完成时写状态=有问题且省略结论：按汇报有问题停下，不误报缺少结论", async () => {

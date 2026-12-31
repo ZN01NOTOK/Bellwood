@@ -62,8 +62,6 @@ export type GroupReportMeta = {
   turnMessageId?: number | null;
   sourceMessageId?: number | null;
   reportedVerdict?: ReviewVerdict | null;
-  /** What this result starts. Null when it starts nothing, as with a review in a task graph that was not verified. */
-  triggerKind?: (typeof import("./trigger-event.ts").TRIGGER_EVENT_KINDS)[number] | null;
   reportedCommit?: string | null;
 }
 export interface GroupReport extends Omit<GroupReportMeta, "taskGroupAtReport"> {
@@ -79,8 +77,11 @@ export interface GroupReport extends Omit<GroupReportMeta, "taskGroupAtReport"> 
 }
 export type WorkerFailure = "worktree_failed" | "turn_failed";
 export type WorkerEndOutcome = "done" | "cancelled" | "ended" | "failed";
+/** How a Worker ended, decided once by the ledger. Absent from a daemon that does not decide it, and then not known. */
+export type WorkerEndState = "done" | "failed" | "cancelled";
 export interface GroupMember {
   outcome?: WorkerEndOutcome;
+  endState?: WorkerEndState;
   failure?: WorkerFailure;
   workerId: number;
   conversationId: number;

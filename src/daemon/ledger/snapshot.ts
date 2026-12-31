@@ -5,6 +5,7 @@ import type { ConversationSnapshot, ConversationsLookup } from "../../shared/api
 import type { AgentSessionRow, ConversationId, MessageKind, PmId, SessionState, TaskGraph, WorkerId, WorkerWorkspace } from "../../shared/domain.ts";
 import { CONVERSATION_LOOKUP_MAX_IDS, MESSAGE_PAGE_SIZE, SNAPSHOT_ENDED_WORKERS_PER_PM } from "../../shared/limits.ts";
 import { snapshotWindowStart, workerLineSummaries } from "../../shared/snapshot.ts";
+import { endStateOf } from "./worker-result.ts";
 import type { LedgerTurns } from "./turns.ts";
 import { toAgentSessionRow } from "../store/index.ts";
 import { CHECKLIST_REMINDER_SQL } from "./checklist-reminders.ts";
@@ -87,7 +88,7 @@ export function createLedgerSnapshotQueries(db: Db, deps: {
       const summary = {
         ...(view ? { progress: view.progress } : {}),
         ...(meta !== undefined ? { workerId: meta.workerId } : {}),
-        ...(ended.has(row.id) ? { workerEnded: true } : activeStop(db, row.id) !== null ? { heldNotices: heldNotices(db, row.id) } : {}),
+        ...(ended.has(row.id) ? { workerEnded: true, ...(meta ? { endState: endStateOf(db, meta.workerId) } : {}) } : activeStop(db, row.id) !== null ? { heldNotices: heldNotices(db, row.id) } : {}),
         ...(sideChats.has(row.id) ? { workerKind: "side_chat" as const } : {}),
         ...(meta?.group ? { workerGroup: meta.group } : {}),
         ...(taskGroup ? { taskGroup } : {}),

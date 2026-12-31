@@ -18,7 +18,7 @@ export const DoneRow = memo(function DoneRow({ item, today, markRow, open, onOpe
 }) {
   const time = today === undefined ? clockOf(item.finishedAt) : timeOrDay(item.finishedAt, today);
   const name = item.kind === "graph" ? item.title : workerName(item.workerId, item.title);
-  const { state, end } = item.kind === "worker" ? overFact(item.latestReport, item.failure, item.outcome, time)
+  const { state, end } = item.kind === "worker" ? overFact(item, time)
     : { state: item.outcome === "done" ? "done" as const : "cancelled" as const, end: time };
   return (
     <li ref={markRow}>

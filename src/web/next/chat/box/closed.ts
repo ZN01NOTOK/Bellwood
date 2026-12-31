@@ -27,7 +27,7 @@ const at = (word: string, time: number | null, now: number): string => (time ===
 function closedWorker({ now, phase, outcome }: NonNullable<ClosedFacts["worker"]>, project: string, time: number): Closed | null {
   if (phase !== "ended") return now.state === "waiting" && now.waitingFor === "pm" ? { kind: "waiting", text: `Waiting for ${project}` } : null;
   // A result that later work replaced is not what this Worker ended with.
-  const event = now.state === "done" || now.state === "failed" ? outcome?.line.event : undefined;
+  const event = now.state === "cancelled" ? undefined : outcome?.line.event;
   if (event === "worktree_failed") return { kind: "no-worktree", text: "Couldn’t create its worktree" };
   if (event === "report" && plainReportOf(outcome!.line) !== "empty") return { kind: "reported", text: at("Reported", outcome!.at, time) };
   return { kind: "ended", text: at("Ended", now.at, time) };

@@ -1,4 +1,4 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { createStore } from "zustand";
@@ -10,14 +10,7 @@ import { pmStopOf } from "./pm-stop.ts";
 import type { ReadsStore } from "./read-view.ts";
 import { applyChange, initialState, reducer, type HubState } from "./state.ts";
 import { changeOf, makeConvSnapshot, makeMessage, makePm, makeSession, makeSnapshot, makeSystemMessage, makeUserMessage, makeWorkerLine } from "./test-utils.ts";
-import { createClient } from "./client.ts";
-import { DeviceScope } from "./device-scope.tsx";
-import { WORK_REREAD_DELAY_MS } from "./limits.ts";
-import { queryClient } from "./query-client.ts";
-import { memberOf, reportOf, WorkWindowServer } from "./test-work-window.ts";
 import { deviceWaitingOf } from "./waiting-cards.ts";
-import { rereadWork } from "./work-refresh.ts";
-import { WorkContext, WorkVisit, type WorkAccess } from "./work-visit.ts";
 import { workerNowOf } from "./worker-now.ts";
 
 const QUOTA = "API Error: 429 rate_limit_error: You have hit your limit";
@@ -35,10 +28,11 @@ const lineOf = (id: number, line: Line) => makeWorkerLine({ id, conversationId: 
 function workerState({ lines = [], session = { activity: "idle" }, own = [], turns, kind }: {
   lines?: Message[]; session?: Partial<Parameters<typeof makeSession>[0]> | null; own?: Message[]; turns?: TurnSummary[]; kind?: "side_chat";
 }): HubState {
+  const endState = lines.at(-1)?.meta?.endState as Line["endState"];
   return reducer(initialState, { type: "loaded", snapshot: makeSnapshot({
     pms: [makePm({ id: 1 })],
     conversations: [makeConvSnapshot(lines, { conversation: { id: 1, pmId: 1 } }), {
-      ...makeConvSnapshot(own, { workerId: 3, conversation: { kind: "worker", id: WORKER, pmId: 1 } }), ...(turns && { turns }), ...(kind && { workerKind: kind }),
+      ...makeConvSnapshot(own, { workerId: 3, conversation: { kind: "worker", id: WORKER, pmId: 1 } }), ...(turns && { turns }), ...(kind && { workerKind: kind }), ...(endState && { workerEnded: true, endState }),
     }],
     sessions: session ? [makeSession({ sessionId: 9, conversationId: WORKER, pmId: 1, ...session })] : [],
   }) });
@@ -61,29 +55,14 @@ describe("what a Worker is doing now", () => {
     ["failed turn", { turns: [turnOf({ id: 1 })] }, { state: "failed", at: 20_000 }],
     ["no session", { session: null }, { state: "open", at: null }],
     ["idle side chat", { kind: "side_chat" as const }, { state: "unknown", at: null }],
-    ["ended, and no report is loaded", { lines: [ended(6)] }, { state: "done", at: 6_000, guess: true }],
-    ["ended without an answer", { lines: [ended(6, { finalResult: null })] }, { state: "cancelled", at: 6_000, guess: true }],
     ["ended side chat", { kind: "side_chat" as const, lines: [ended(6)] }, { state: "done", at: 6_000 }],
-    ["reported done and ended", { lines: [report(5), ended(6)] }, { state: "done", at: 5_000 }],
-    ["unverified PASS", { lines: [report(5, { reportedVerdict: "PASS" }), ended(6)] }, { state: "failed", at: 5_000 }],
-    ["PASS of a completed step", { lines: [report(5, { reportedVerdict: "PASS", completedStep: true }), ended(6)] }, { state: "done", at: 5_000 }],
-    ["reported a commit", { lines: [report(5, { reportedCommit: "a".repeat(40) }), ended(6)] }, { state: "done", at: 5_000 }],
-    ["answered and ended", { lines: [report(5, words), ended(6, { finalResult: 5 })] }, { state: "done", at: 5_000 }],
-    ["answered, then asked by the user", { lines: [report(5, words), ended(9, { finalResult: 5 })], own: [task(8)] }, { state: "done", at: 5_000 }],
-    ["answered, ended before the next answer", { lines: [report(5, words), ended(6, { finalResult: null })] }, { state: "cancelled", at: 6_000 }],
-    ["answered, not known whether to the last task", { lines: [report(5, words), ended(6, { finalResult: "unknown" })] }, { state: "done", at: 5_000 }],
-    ["answered after what was kept", { lines: [report(4, words), report(5, words), ended(6, { finalResult: 4 })] }, { state: "done", at: 4_000 }],
-    ["answered without a record of the end", { lines: [report(5, words), ended(6)] }, { state: "done", at: 5_000 }],
-    ["flagged a problem and ended", { lines: [report(5, { status: "problem" }), ended(6, { finalResult: 5 })] }, { state: "done", at: 5_000 }],
-    ["left no words", { lines: [report(5, { ...words, summary: "" }), ended(6, { finalResult: null })] }, { state: "done", at: 5_000 }],
-    ["left no words, then asked again", { lines: [report(5, { ...words, summary: "" }), ended(9, { finalResult: null })], own: [task(8)] }, { state: "cancelled", at: 9_000 }],
-    ["pending review", { lines: [report(5, { reportedVerdict: "PASS", reviewFact: { ...checked, verification: "pending" } }), ended(6)] }, { state: "failed", at: 5_000 }],
-    ["review FAIL", { lines: [report(5, { reportedVerdict: "FAIL" }), ended(6)] }, { state: "failed", at: 5_000 }],
-    ["verified FAIL", { lines: [report(5, { reportedVerdict: "FAIL", reviewFact: checked }), ended(6)] }, { state: "failed", at: 5_000 }],
-    ["verified review", { lines: [report(5, { reportedVerdict: "PASS", reviewFact: checked }), ended(6)] }, { state: "done", at: 5_000, guess: true }],
-    ["verified review, then asked by the user", { lines: [report(5, { reportedVerdict: "PASS", reviewFact: checked }), ended(9)], own: [makeUserMessage({ id: 8, conversationId: WORKER, createdAt: 8_000 })] }, { state: "failed", at: 9_000 }],
-    ["replaced FAIL, ended", { lines: [report(5, { reportedVerdict: "FAIL", reviewFact: { ...checked, replaced: true } }), ended(6)] }, { state: "failed", at: 5_000 }],
-    ["verified review, then asked again", { lines: [report(5, { reportedVerdict: "PASS", reviewFact: checked }), ended(9)], own: [task(8)] }, { state: "failed", at: 9_000 }],
+    ["ended, and no report is loaded", { lines: [ended(6, { endState: "done" })] }, { state: "done", at: 6_000 }],
+    ["reported and ended", { lines: [report(5), ended(6, { endState: "done" })] }, { state: "done", at: 5_000 }],
+    ["failed in the end", { lines: [report(5), ended(6, { endState: "failed" })] }, { state: "failed", at: 5_000 }],
+    ["cancelled in the end", { lines: [report(5), ended(6, { endState: "cancelled" })] }, { state: "cancelled", at: 6_000 }],
+    ["not set up", { lines: [lineOf(6, { event: "worktree_failed", status: null, endState: "failed" })] }, { state: "failed", at: 6_000 }],
+    ["reported done on a computer that does not say how it ended", { lines: [report(5), ended(6)] }, { state: "open", at: 6_000 }],
+    ["verified on a computer that does not say how it ended", { lines: [report(5, { reportedVerdict: "PASS", reviewFact: checked, completedStep: true }), ended(6)] }, { state: "open", at: 6_000 }],
     ["replaced FAIL, open", { lines: [report(5, { reportedVerdict: "FAIL", reviewFact: { ...checked, replaced: true } })], turns: [turnOf({ id: 1, outcome: "ok" })] }, { state: "waiting", waitingFor: "pm", at: 20_000 }],
     ["superseded FAIL, open", { lines: [report(5, { reportedVerdict: "FAIL", reviewFact: { ...checked, verification: "superseded" } })] }, { state: "waiting", waitingFor: "pm", at: null }],
   ] satisfies [string, Parameters<typeof workerState>[0], WorkerNow][])("%s", (_name, input, expected) => {
@@ -94,20 +73,23 @@ describe("what a Worker is doing now", () => {
     const fail = report(5, { reportedVerdict: "FAIL" });
     expect(workerNowOf(workerState({ lines: [fail], own: [task(8)], session: { activity: "working" } }), WORKER).state).toBe("working");
     expect(workerNowOf(workerState({ lines: [fail], own: [task(8, "queued")] }), WORKER)).toEqual({ state: "working", at: 8_000 });
-    expect(workerNowOf(workerState({ lines: [report(5), ended(9)], own: [task(8)] }), WORKER)).toEqual({ state: "cancelled", at: 9_000 });
+    expect(workerNowOf(workerState({ lines: [report(5), ended(9, { endState: "cancelled" })], own: [task(8)] }), WORKER)).toEqual({ state: "cancelled", at: 9_000 });
   });
 
-  it("knows how a Worker ended when only its last line came along", () => {
+  it("takes how a Worker ended from the snapshot, then from the line that says so, and keeps it when an old line is sent again", () => {
     const at = 9_000;
-    const state = (finalResult: number | null) => reducer(initialState, { type: "loaded", snapshot: makeSnapshot({
+    const line = (endState?: Line["endState"]) => ended(9, endState && { endState });
+    const state = reducer(initialState, { type: "loaded", snapshot: makeSnapshot({
       pms: [makePm({ id: 1 })],
       conversations: [makeConvSnapshot([report(5, words)], { hasMore: true, conversation: { id: 1, pmId: 1 } }), {
         ...makeConvSnapshot([], { workerId: 3, workerEnded: true, conversation: { kind: "worker", id: WORKER, pmId: 1 } }),
-        workerLine: { messageId: 9, at, endedAt: at, line: workerEventOf(ended(9, { finalResult }))! },
+        endState: "failed", workerLine: { messageId: 9, at, endedAt: at, line: workerEventOf(line())! },
       }],
     }) });
-    expect(workerNowOf(state(5), WORKER)).toEqual({ state: "done", at: 5_000 });
-    expect(workerNowOf(state(null), WORKER)).toEqual({ state: "cancelled", at });
+    const after = (from: HubState, message: Message) => applyChange(from, changeOf(from.seq + 1, "message.updated", { message }));
+    expect(workerNowOf(state, WORKER)).toEqual({ state: "failed", at: 5_000 });
+    expect(workerNowOf(after(state, line()), WORKER).state).toBe("failed");
+    expect(workerNowOf(after(state, line("done")), WORKER).state).toBe("done");
   });
 
   it("waits for the user while a sandbox request is open", () => {
@@ -199,7 +181,7 @@ describe("a sandbox request that an older computer lists by number alone", () =>
     const answered = applyChange(back, changeOf(11, "message.updated", { message: request({ answered: true }) }));
     const over = applyChange(back, changeOf(11, "worker.ended", { pmId: 1, workerId: 3, conversationId: WORKER, endedAt: 12_000 }));
     expect(seen(list(answered))).toMatchObject({ approvals: [], now: working });
-    expect(seen(list(over))).toMatchObject({ approvals: [], now: { state: "done", guess: true } });
+    expect(seen(list(over))).toMatchObject({ approvals: [], now: { state: "open" } });
   });
 });
 
@@ -287,37 +269,6 @@ describe("reading them from a screen", () => {
     const rows = [{ askMessageId: 7, question: "Allow it", sandboxApprovalId: 11, createdAt: 7_000 }];
     set({ "": reducer(refused, { type: "waitingRead", pmId: 1, seq: refused.seq, partial: false, rows }), remote: refused });
     expect(result.current).toEqual([{ state: "waiting", at: 7_000, waitingFor: "you" }, { state: "working", at: null }]);
-  });
-
-  it("asks the ledger once whether the review of an ended Worker still holds, for every place that shows it", async () => {
-    const review = [report(5, { reportedVerdict: "PASS", reviewFact: checked }), ended(9)];
-    const server = new WorkWindowServer();
-    const replaced = reportOf(3, 5, { reportedVerdict: "PASS", reviewFact: { ...checked, replaced: true } });
-    server.ended = [memberOf(3, { conversationId: WORKER, status: "ended", outcome: "ended", latestReport: replaced })];
-    const client = createClient(null);
-    vi.spyOn(client, "fetchWorkPage").mockImplementation((_pmId, query) => server.answer(query));
-    const access: WorkAccess = {
-      pageId: "page", pmId: 1, pmConversationId: 1, online: true, denied: false, revision: "1", visible: true, visit: new WorkVisit({ view: "overview" }, "before"),
-      open: vi.fn(), back: vi.fn(), reset: vi.fn(), revoke: vi.fn(),
-    };
-    const read = (states: Record<string, HubState>, device: string | null = null) => {
-      const { wrapper: Reads } = fleet(states);
-      const wrapper = ({ children }: { children: ReactNode }) =>
-        <Reads><DeviceScope client={client} server={makeSnapshot().server}><WorkContext value={access}>{children}</WorkContext></DeviceScope></Reads>;
-      return renderHook(() => [useWorkerNow(device, WORKER), useWorkerNow(device, WORKER)].map(({ state }) => state), { wrapper }).result;
-    };
-    // An ordinary result needs no answer, and the ledger of this computer has none for another one.
-    expect(read({ "": workerState({ lines: [report(5), ended(9)] }) }).current).toEqual(["done", "done"]);
-    expect(read({ "": workerState({}), remote: workerState({ lines: review }) }, "remote").current).toEqual(["done", "done"]);
-    expect(server.log).toEqual([]);
-
-    const shown = read({ "": workerState({ lines: review }) });
-    await waitFor(() => expect(shown.current).toEqual(["failed", "failed"]));
-    act(() => rereadWork(queryClient, "", 1));
-    await act(() => new Promise((resolve) => setTimeout(resolve, WORK_REREAD_DELAY_MS + 5)));
-    expect(shown.current).toEqual(["failed", "failed"]);
-    expect(server.log).toEqual(["workers top"]);
-    queryClient.clear();
   });
 
   it("asks once for a Worker it does not know", () => {

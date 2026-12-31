@@ -538,6 +538,21 @@ it.each([
   expect(workerMarks(f.ledger, f.pm.pm.id, id, { reload: true })).toEqual({ tab: mark, list: mark });
 });
 
+it("keeps an exclamation mark for a review that ended unverified, until its PASS is verified", async () => {
+  const id = await start();
+  await checkout(id);
+  report(id);
+  f.hub("worker.end", { workerId: id });
+  const marks = (reload = false) => workerMarks(f.ledger, f.pm.pm.id, id, { reload });
+  expect(marks()).toEqual({ chat: "error", tab: "error", list: "error" });
+  const sent: unknown[] = [];
+  f.ledger.onChange((change) => { if (change.type === "message.updated") sent.push(change.data.message.meta?.endState); });
+  await verify();
+  expect(sent).toContain("done");
+  expect(marks()).toEqual({ chat: "done", tab: "done", list: "done" });
+  expect(marks(true)).toEqual({ tab: "done", list: "done" });
+});
+
 it("tells the PM once that a direct chat overtook a verified result it had not received", async () => {
   const { id, notice } = await verifiedReview();
   const input = chat(id);

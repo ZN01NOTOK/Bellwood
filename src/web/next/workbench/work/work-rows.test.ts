@@ -40,29 +40,24 @@ it("follows the live list, unless that says the Worker is over before the group 
   expect(activeFact(null, liveOf(member, GROUP, { tone: "danger" }))).toMatchObject({ state: "error", end: "Failed" });
 });
 
-it("tells a normal end from work that failed, was not verified or was cancelled", () => {
+it("shows how the ledger says a Worker ended, and says why only when that was a failure", () => {
   const fact = { sha: "a".repeat(40), verification: "verified", reason: null, checkedAt: 1 } as const;
-  const ended = (over: Partial<GroupMember>) => endedFact(memberOf(1, { status: "ended", endedAt: at(24, 14, 32), ...over }), NOW);
-  const answered = (over: Partial<GroupReport>, outcome?: GroupMember["outcome"]) => ended({ latestReport: { ...report, ...over }, outcome });
-  const done = { state: "done", end: "14:32" };
-  const words = { status: "unformatted", summary: "Fixed" } as const;
-  for (const outcome of ["done", "ended", undefined] as const) {
-    for (const over of [{}, { status: "problem" }, words, { ...words, summary: " " }, { reportedCommit: "7c1e0f4" }, { reportedVerdict: "PASS", reviewFact: fact }] as const) {
-      expect(answered(over, outcome)).toEqual(done);
-    }
-    expect(answered({ reportedVerdict: "PASS" }, outcome)).toEqual({ state: "error", end: "Review not verified" });
-    expect(answered({ reportedVerdict: "PASS", reviewFact: { ...fact, verification: "pending" } }, outcome)).toEqual({ state: "error", end: "Verification pending" });
-    expect(answered({ reportedVerdict: "FAIL", reviewFact: { ...fact, replaced: true } }, outcome)).toEqual({ state: "error", end: "Review superseded" });
-    expect(answered({ reportedVerdict: "FAIL", reviewFact: fact }, outcome)).toEqual({ state: "error", end: "Review failed" });
-    expect(answered({ status: "gave_up" }, outcome)).toEqual({ state: "error", end: "Gave up" });
+  const ended = (endState: GroupMember["endState"], over: Partial<GroupReport> | null = {}, more: Partial<GroupMember> = {}) =>
+    endedFact(memberOf(1, { status: "ended", endedAt: at(24, 14, 32), endState, latestReport: over && { ...report, ...over }, ...more }), NOW);
+  for (const over of [null, {}, { status: "gave_up" }, { reportedVerdict: "FAIL" }] as const) {
+    expect(ended("done", over)).toEqual({ state: "done", end: "14:32" });
+    expect(ended("cancelled", over)).toEqual({ state: "cancelled", end: "Cancelled" });
+    expect(ended(undefined, over, { outcome: "done" })).toEqual({ state: "notDone", end: "14:32" });
   }
-  expect(answered({ ...words, summary: "" }, "cancelled")).toEqual(done);
-  for (const over of [{}, words]) expect(answered(over, "cancelled")).toEqual({ state: "cancelled", end: "Cancelled" });
-  expect(ended({ outcome: "cancelled" })).toEqual({ state: "cancelled", end: "Cancelled" });
-  expect(ended({})).toEqual({ state: "cancelled", end: "Cancelled" });
-  expect(ended({ outcome: "ended" })).toEqual(done);
-  expect(ended({ latestReport: report, failure: "turn_failed" })).toEqual({ state: "error", end: "Turn failed" });
-  expect(ended({ outcome: "ended", endedAt: at(23, 9, 5) })).toEqual({ state: "done", end: "Yesterday" });
+  const failed = (over: Partial<GroupReport>) => ended("failed", over).end;
+  expect(ended("failed")).toEqual({ state: "error", end: "Failed" });
+  expect(failed({ reportedVerdict: "PASS" })).toBe("Review not verified");
+  expect(failed({ reportedVerdict: "PASS", reviewFact: { ...fact, verification: "pending" } })).toBe("Verification pending");
+  expect(failed({ reportedVerdict: "FAIL", reviewFact: { ...fact, replaced: true } })).toBe("Review superseded");
+  expect(failed({ reportedVerdict: "FAIL", reviewFact: fact })).toBe("Review failed");
+  expect(failed({ status: "gave_up" })).toBe("Gave up");
+  expect(ended("failed", {}, { failure: "turn_failed" })).toEqual({ state: "error", end: "Turn failed" });
+  expect(ended("done", {}, { endedAt: at(23, 9, 5) })).toEqual({ state: "done", end: "Yesterday" });
 });
 
 it("has a mark for every Worker, whatever its record says", () => {
@@ -72,7 +67,7 @@ it("has a mark for every Worker, whatever its record says", () => {
   const marks = new Set<string | undefined>();
   for (const latestReport of reports) {
     for (const failure of [undefined, "turn_failed", "worktree_failed"] as const) {
-      for (const outcome of [undefined, "done", "ended", "cancelled", "failed"] as const) marks.add(endedFact({ latestReport, failure, outcome, endedAt: null }, NOW).state);
+      for (const endState of [undefined, "done", "cancelled", "failed"] as const) marks.add(endedFact({ latestReport, failure, endState, endedAt: null }, NOW).state);
       for (const activity of [null, "idle", "working", "preparing", "background", "stopping"] as const) marks.add(activeFact(memberOf(1, { latestReport, failure, activity })).state);
     }
   }

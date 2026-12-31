@@ -187,7 +187,7 @@ describe("那一行", () => {
     );
     const buttons = within(log()).getAllByRole("button");
     expect(buttons).toHaveLength(5);
-    expect(buttons.map(b => b.querySelector("svg")?.getAttribute("aria-label"))).toEqual(["Done", "Error", "Done", "Error", "Error"]);
+    expect(buttons.map(b => b.querySelector("svg")?.getAttribute("aria-label"))).toEqual(["Not done", "Not done", "Not done", "Error", "Error"]);
     for (const button of buttons) expect(button).toHaveTextContent(/修 X/);
     expect(within(log()).queryByText(/Ended/)).toBeNull();
   });

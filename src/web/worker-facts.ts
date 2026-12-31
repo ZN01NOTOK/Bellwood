@@ -1,5 +1,5 @@
 import { plainReportOf, PLAIN_REPORT_LABELS_EN } from "../shared/worker.ts";
-import type { GroupMember, GroupReport, WorkerEndOutcome, WorkerFailure } from "../shared/task-groups.ts";
+import type { GroupMember, GroupReport, WorkerFailure } from "../shared/task-groups.ts";
 import type { WorkerEntry } from "./selectors.ts";
 import { reviewLabel, reviewSuperseded } from "./worker-status.ts";
 import { WORK_STATUS_META, workerWorkStatusOf, type WorkStatus } from "./work-status.ts";
@@ -15,28 +15,10 @@ export function reportLabel(report?: GroupReport | null, failure?: WorkerFailure
   return report ? PLAIN_REPORT_LABELS_EN[plainReportOf(report) ?? "returned"] : "Worker ended";
 }
 
-type Reported = Pick<GroupReport, "status" | "summary" | "reportedVerdict" | "reviewFact"> & { completedStep?: true };
-
-export function reportStatus(report?: Reported | null, failure?: WorkerFailure): WorkStatus | null {
+export function reportStatus(report?: Pick<GroupReport, "status" | "reportedVerdict" | "reviewFact"> | null, failure?: WorkerFailure): WorkStatus | null {
   if (!failure && reviewSuperseded(report?.reviewFact)) return null;
   if (failure || report?.reportedVerdict === "FAIL" || report?.status === "gave_up") return "failed";
   return report?.status === "problem" ? "flagged" : null;
-}
-
-/** A task graph checks a review itself before it completes the step. */
-function reviewHolds({ reviewFact, reportedVerdict, completedStep }: Reported): boolean {
-  if (reportedVerdict === "FAIL") return false;
-  return reviewFact ? reviewFact.verification === "verified" && !reviewSuperseded(reviewFact) : !reportedVerdict || completedStep === true;
-}
-
-export type EndStatus = "done" | "failed" | "cancelled";
-
-/** How a Worker that is over ended. Always one of the three, and the words of a report are not judged. */
-export function endStatus(report?: Reported | null, failure?: WorkerFailure, outcome?: WorkerEndOutcome): EndStatus {
-  // The ledger counts a turn without words as no answer, but the Worker did finish it.
-  if (outcome === "cancelled" && !(report && plainReportOf(report) === "empty")) return "cancelled";
-  if (outcome === undefined && !report && !failure) return "cancelled";
-  return outcome === "failed" || failure || report?.status === "gave_up" || (report && !reviewHolds(report)) ? "failed" : "done";
 }
 
 type WorkerFact = { label: string; status: WorkStatus | null; activityUnknown?: boolean };

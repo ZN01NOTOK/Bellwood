@@ -410,11 +410,8 @@ interface WorkerLine {
 interface WorkerLineIndex {
   latest: ReadonlyMap<ConversationId, WorkerLine>;
   endedAt: ReadonlyMap<ConversationId, number>;
-  finalResults: ReadonlyMap<ConversationId, FinalResult>;
   outcomes: ReadonlyMap<ConversationId, readonly WorkerOutcome[]>;
 }
-
-type FinalResult = Exclude<WorkerMessageMeta["finalResult"], undefined>;
 
 const pmWorkerIndexCache = new WeakMap<readonly Message[], WorkerLineIndex>();
 
@@ -423,14 +420,12 @@ function pmWorkerIndexOf(messages: readonly Message[]): WorkerLineIndex {
   if (cached !== undefined) return cached;
   const latest = new Map<ConversationId, WorkerLine>();
   const endedAt = new Map<ConversationId, number>();
-  const finalResults = new Map<ConversationId, FinalResult>();
   const outcomes = new Map<ConversationId, WorkerOutcome[]>();
   for (const message of messages) {
     const line = workerEventOf(message);
     if (!line) continue;
     latest.set(line.workerConversationId, { id: message.id, at: message.createdAt, line });
     if (isWorkerEndLine(line)) endedAt.set(line.workerConversationId, Math.max(endedAt.get(line.workerConversationId) ?? 0, message.createdAt));
-    if (line.finalResult !== undefined) finalResults.set(line.workerConversationId, line.finalResult);
     if (OUTCOME_WORKER_EVENTS.has(line.event)) {
       let list = outcomes.get(line.workerConversationId);
       if (list === undefined) {
@@ -440,7 +435,7 @@ function pmWorkerIndexOf(messages: readonly Message[]): WorkerLineIndex {
       list.push({ id: message.id, at: message.createdAt, line, reportBody: extractWorkerReportBody(line, message.text) });
     }
   }
-  cached = { latest, endedAt, finalResults, outcomes };
+  cached = { latest, endedAt, outcomes };
   pmWorkerIndexCache.set(messages, cached);
   return cached;
 }
@@ -468,7 +463,6 @@ function workerLinesOf(state: HubState, pmId: PmId): WorkerLineIndex {
   if (hit !== undefined) return hit;
   const latest = new Map<ConversationId, WorkerLine>();
   const endedAt = new Map<ConversationId, number>();
-  const finalResults = new Map<ConversationId, FinalResult>();
   const outcomes = new Map<ConversationId, readonly WorkerOutcome[]>();
   const snapshotOutcomes = new Map<ConversationId, WorkerOutcome>();
   const views = Object.values(state.conversations).filter((v) => v.conversation.pmId === pmId);
@@ -476,7 +470,6 @@ function workerLinesOf(state: HubState, pmId: PmId): WorkerLineIndex {
     if (conversation.kind !== "worker" || workerLine === undefined) continue;
     latest.set(conversation.id, { id: workerLine.messageId, at: workerLine.at, line: workerLine.line });
     if (workerLine.endedAt !== null) endedAt.set(conversation.id, workerLine.endedAt);
-    if (workerLine.line.finalResult !== undefined) finalResults.set(conversation.id, workerLine.line.finalResult);
     if (OUTCOME_WORKER_EVENTS.has(workerLine.line.event)) {
       snapshotOutcomes.set(conversation.id, { id: workerLine.messageId, at: workerLine.at, line: workerLine.line, reportBody: null });
     }
@@ -488,13 +481,12 @@ function workerLinesOf(state: HubState, pmId: PmId): WorkerLineIndex {
       if ((latest.get(id)?.id ?? -1) <= line.id) latest.set(id, line);
     }
     for (const [id, at] of index.endedAt) endedAt.set(id, Math.max(endedAt.get(id) ?? 0, at));
-    for (const [id, result] of index.finalResults) finalResults.set(id, result);
     for (const [id, list] of index.outcomes) outcomes.set(id, mergeOutcomes(outcomes.get(id), list));
   }
   for (const [id, fallback] of snapshotOutcomes) {
     outcomes.set(id, mergeOutcomes(outcomes.get(id), [fallback]));
   }
-  const result = { latest, endedAt, finalResults, outcomes };
+  const result = { latest, endedAt, outcomes };
   byPm.set(pmId, result);
   return result;
 }
@@ -713,13 +705,6 @@ export function workerEndedAtOf(state: HubState, workerConversationId: Conversat
   const pmId = state.conversations[workerConversationId]?.conversation.pmId;
   if (pmId == null) return null;
   return workerLinesOf(state, pmId).endedAt.get(workerConversationId) ?? null;
-}
-
-/** The result that still applied at the end, or null when the last work had none. Undefined for an older Worker or one of a task graph. */
-export function finalResultOf(state: HubState, workerConversationId: ConversationId): FinalResult | undefined {
-  const pmId = state.conversations[workerConversationId]?.conversation.pmId;
-  if (pmId == null) return undefined;
-  return workerLinesOf(state, pmId).finalResults.get(workerConversationId);
 }
 
 const NO_PENDING: PendingMessage[] = [];

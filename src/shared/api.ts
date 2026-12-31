@@ -238,6 +238,7 @@ export interface ConversationSnapshot {
   turns?: readonly TurnSummary[];
   workerId?: WorkerId;
   workerEnded?: boolean;
+  endState?: import("./task-groups.ts").WorkerEndState;
   workerLine?: WorkerLineSummary;
   workerBranch?: string | null;
   progress?: WorkerProgress;
@@ -896,6 +897,7 @@ export type CompletedWorkItem =
       taskGroup?: TaskGroup;
       title: string;
       outcome: import("./task-groups.ts").WorkerEndOutcome;
+      endState?: import("./task-groups.ts").WorkerEndState;
       finishedAt: number;
       prUrl: string | null;
     };

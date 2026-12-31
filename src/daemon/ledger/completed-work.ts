@@ -1,4 +1,4 @@
-import { currentWorkerResult } from "./worker-result.ts";
+import { currentWorkerResult, endStateOf } from "./worker-result.ts";
 import { currentGroup } from "./task-groups.ts";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
@@ -275,6 +275,7 @@ export function feedItems(db: Db, shown: FeedRow[]) {
       ...(taskGroup ? { taskGroup } : {}),
       title: row.title,
       outcome: row.raw_status === "side_chat" ? "done" : detail.outcome,
+      endState: endStateOf(db, row.id),
       finishedAt: row.finished_at,
       ...(detail.failure ? { failure: detail.failure } : {}),
       prUrl: workerPr(db, detail),

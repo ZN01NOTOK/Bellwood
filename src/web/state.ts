@@ -72,6 +72,7 @@ export interface ConversationView extends WithWorkerGroup {
   hasMore: boolean;
   workerId?: WorkerId;
   workerEnded?: boolean;
+  endState?: ConversationSnapshot["endState"];
   workerLine?: ConversationSnapshot["workerLine"];
   workerBranch?: string | null;
   workerWorkspace?: ConversationSnapshot["workerWorkspace"];
@@ -260,7 +261,7 @@ function advanceWorkerLine(
     prev === undefined || message.id >= prev.messageId
       ? { messageId: message.id, at: message.createdAt, line, endedAt }
       : { ...prev, endedAt };
-  return { ...conversations, [line.workerConversationId]: { ...target, workerLine } };
+  return { ...conversations, [line.workerConversationId]: { ...target, workerLine, ...(line.endState ? { endState: line.endState } : {}) } };
 }
 
 function clearConversationStreaming(sessions: SessionState[], conversationId: ConversationId): SessionState[] {
@@ -685,7 +686,7 @@ function mergeLoaded(state: HubState, lookup: ConversationsLookup): Pick<HubStat
         conversations[c.conversation.id] = {
           ...grouped,
           ...(patchId ? { workerId: c.workerId } : {}),
-          ...(patchEnded ? { workerEnded: true } : {}),
+          ...(patchEnded ? { workerEnded: true, ...(c.endState ? { endState: c.endState } : {}) } : {}),
         };
       }
       continue;
@@ -698,6 +699,7 @@ function mergeLoaded(state: HubState, lookup: ConversationsLookup): Pick<HubStat
       turns: c.turns,
       ...(c.workerId !== undefined ? { workerId: c.workerId } : {}),
       ...(c.workerEnded ? { workerEnded: true } : {}),
+      ...(c.endState ? { endState: c.endState } : {}),
       ...(c.workerLine !== undefined ? { workerLine: c.workerLine } : {}),
       ...(c.workerKind ? { workerKind: c.workerKind } : {}),
       ...(c.workerBranch !== undefined ? { workerBranch: c.workerBranch } : {}),
@@ -764,7 +766,7 @@ function fromSnapshot(state: HubState, snapshot: StateSnapshot): HubState {
     const keepLoaded =
       c.messages.length === 0 && c.hasMore && prev !== undefined && prev.messages.length > 0 && endedBefore(state, c.conversation.id);
     const workerId = c.workerId !== undefined ? { workerId: c.workerId } : prev?.workerId !== undefined ? { workerId: prev.workerId } : {};
-    const workerEnded = c.workerEnded === true ? { workerEnded: true } : {};
+    const workerEnded = c.workerEnded === true ? { workerEnded: true, ...(c.endState ? { endState: c.endState } : {}) } : {};
     const workerLine = c.workerLine !== undefined ? { workerLine: c.workerLine } : {};
     const workerBranch = c.workerBranch !== undefined ? { workerBranch: c.workerBranch } : {};
     const workerWorkspace =

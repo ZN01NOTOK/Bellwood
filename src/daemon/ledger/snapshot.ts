@@ -88,7 +88,7 @@ export function createLedgerSnapshotQueries(db: Db, deps: {
       const summary = {
         ...(view ? { progress: view.progress } : {}),
         ...(meta !== undefined ? { workerId: meta.workerId } : {}),
-        ...(ended.has(row.id) ? { workerEnded: true, ...(meta ? endStateOf(db, meta.workerId) : {}) } : activeStop(db, row.id) !== null ? { heldNotices: heldNotices(db, row.id) } : {}),
+        ...(ended.has(row.id) ? { workerEnded: true, ...(meta ? { endState: endStateOf(db, meta.workerId) } : {}) } : activeStop(db, row.id) !== null ? { heldNotices: heldNotices(db, row.id) } : {}),
         ...(sideChats.has(row.id) ? { workerKind: "side_chat" as const } : {}),
         ...(meta?.group ? { workerGroup: meta.group } : {}),
         ...(taskGroup ? { taskGroup } : {}),

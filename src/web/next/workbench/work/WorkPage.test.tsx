@@ -734,10 +734,11 @@ it("uses only the current computer's live activity for an open search result and
   expect(result).toHaveAccessibleName(/Working/);
   remote.change(() => {
     remote.active = [];
-    remote.ended = [{ ...failed, status: "ended", endState: "failed", endedAt: Date.now() }];
+    remote.ended = [{ ...failed, status: "ended", endState: "done", endedAt: Date.now() }];
   });
   act(() => rereadWork(queryClient, REMOTE, 1));
-  await waitFor(() => expect(result).toHaveTextContent("Review failed"));
+  await waitFor(() => expect(result).toHaveAccessibleName(/^Done/));
+  expect(result).not.toHaveTextContent("Review failed");
   expect(local.asked("workers")).toHaveLength(1);
   expect(remote.asked("workers")).toHaveLength(2);
 });

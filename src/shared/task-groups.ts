@@ -77,7 +77,7 @@ export interface GroupReport extends Omit<GroupReportMeta, "taskGroupAtReport"> 
 }
 export type WorkerFailure = "worktree_failed" | "turn_failed";
 export type WorkerEndOutcome = "done" | "cancelled" | "ended" | "failed";
-/** How a Worker ended, decided once by the ledger. Absent from a daemon that does not decide it, and then not known. */
+/** The mark of an ended Worker. Absent from a daemon that does not send it, and then not known. */
 export type WorkerEndState = "done" | "failed" | "cancelled";
 export interface GroupMember {
   outcome?: WorkerEndOutcome;

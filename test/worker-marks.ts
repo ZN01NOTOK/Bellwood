@@ -7,10 +7,21 @@ const { workerLineOf } = await web("next/chat/messages/worker-line.ts");
 const { headerStateOf } = await web("next/workbench/worker/subject.ts");
 const { overFact } = await web("next/workbench/work/work-rows.ts");
 const { workerOutcomesOf } = await web("selectors.ts");
-const { initialState, reducer } = await web("state.ts");
+const { applyChange, initialState, reducer } = await web("state.ts");
 const { workerNowOf } = await web("worker-now.ts");
 
 type Source = Pick<SqliteLedger, "snapshot" | "taskGroupPage">;
+
+/** The mark on the tab of a page that stays open while the Worker ends. */
+export function endLive(ledger: Pick<SqliteLedger, "snapshot" | "onChange">, workerId: number, end: () => unknown): string {
+  const snapshot = ledger.snapshot();
+  const id = snapshot.conversations.find((row) => row.workerId === workerId)!.conversation.id;
+  let state = reducer(initialState, { type: "loaded", snapshot });
+  const stop = ledger.onChange((change) => { state = applyChange(state, change); });
+  end();
+  stop();
+  return headerStateOf(workerNowOf(state, id));
+}
 
 /** The mark of one Worker in the chat, on its tab and in the list of its project, each from what this ledger sends to the page. */
 export function workerMarks(ledger: Source, pmId: number, workerId: number, { reload = false, now = 0 } = {}): Record<string, string> {

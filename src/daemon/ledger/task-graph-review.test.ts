@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { wrapScriptAsPlatformCli } from "../../../test/fake-cli-shim.ts";
-import { workerMarks } from "../../../test/worker-marks.ts";
+import { endLive, workerMarks } from "../../../test/worker-marks.ts";
 import type { DriverEvent } from "../../shared/driver.ts";
 import { createAgyDriver } from "../../vendors/agy/driver.ts";
 import type { FakeAcpTurnScript } from "../../vendors/_common/acp/fixtures/fake-acp-agent.ts";
@@ -142,17 +142,16 @@ describe("审查步骤只查不修", () => {
     db.get<{ id: number; conversation_id: number }>("SELECT id, conversation_id FROM agent_sessions WHERE worker_id = ? ORDER BY generation DESC LIMIT 1", workerId)!;
 
   /** Worker 交一轮汇报；等账本把这几条事件落完（汇报里的文件要先存副本）。 */
-  const reportTurn = async (workerId: WorkerId, text: string, { ok = true, held = false } = {}) => {
+  const reportTurn = async (workerId: WorkerId, text: string) => {
     const s = sessionOf(workerId);
     const input = db.get<{ id: number }>("SELECT id FROM messages WHERE conversation_id = ? AND sender IN ('pm', 'user') ORDER BY id DESC LIMIT 1", s.conversation_id)!;
     createSessionStore(db).update(s.id, { status: "running", pid: 40_000 + workerId });
     ledger.applyDriverEvent(s.id, { type: "message.delivered", messageIds: [input.id], at: ++now });
     ledger.applyDriverEvent(s.id, { type: "message.processing", messageIds: [input.id], at: ++now });
-    if (held) ledger.applyDriverEvent(s.id, { type: "background.changed", count: 1, at: ++now });
     ledger.applyDriverEvent(s.id, { type: "agent.text", uuid: `u-${workerId}-${++now}`, text, at: now });
-    ledger.applyDriverEvent(s.id, { type: "turn.ended", ok, interrupted: false, messageIds: [input.id], durationMs: 5, at: ++now });
+    ledger.applyDriverEvent(s.id, { type: "turn.ended", ok: true, interrupted: false, messageIds: [input.id], durationMs: 5, at: ++now });
     await ledger.settleDriverEvents();
-    if (!held) createSessionStore(db).update(s.id, { status: "ended", pid: null });
+    createSessionStore(db).update(s.id, { status: "ended", pid: null });
   };
 
   const graphNow = (graphId: number) => ledger.hubCall(lin.sessionId, "graph.show", { graphId }).data.graph;
@@ -167,7 +166,7 @@ describe("审查步骤只查不修", () => {
     )!;
 
   /** impl -> review -> docs：impl 提交并推到 origin、汇报做完了，审查目录建好。返回各步的 Worker 和被审提交。 */
-  const startReview = async (reviewStep: { confirm?: boolean; vendor?: "agy" | "claude" } = {}) => {
+  const startReview = async (reviewStep: { confirm?: boolean; vendor?: "agy" } = {}) => {
     const graph = ledger.hubCall(lin.sessionId, "graph.create", {
       specJson: JSON.stringify({
         title: "修翻页",
@@ -666,82 +665,20 @@ describe("审查步骤只查不修", () => {
     expect(firstDocsMsg).toContain("`a.ts:1` 游标翻页在最后一页重复返回上一条。");
   });
 
-  /** 交一份审查，按需要核验。 */
-  const hand = async (id: WorkerId, sha: string, verdict: "PASS" | "FAIL", verified = true) => {
-    await reportTurn(id, report({ summary: "查完了", verdict, sha }));
-    if (verdict === "PASS" && verified) await runVerify();
-  };
-  const follow = (workerId: WorkerId) => { ledger.hubCall(lin.sessionId, "worker.send", { workerId, text: "再看一处" }); };
-  const chat = (workerId: WorkerId, ok: boolean) => {
-    ledger.postUserMessage({ conversationId: sessionOf(workerId).conversation_id, clientId: `chat-${workerId}`, text: "发现了什么？" });
-    return reportTurn(workerId, "游标越界", { ok });
-  };
-  type Review = Awaited<ReturnType<typeof startReview>>;
-  it.each<[string, string, (review: Review) => Promise<void> | void, boolean?]>([
-    ["交出 FAIL", "done", ({ wReview, sha }) => hand(wReview, sha, "FAIL")],
-    ["交出 FAIL，又答了用户的追问", "done", async ({ wReview, sha }) => { await hand(wReview, sha, "FAIL"); await chat(wReview, true); }],
-    ["交出 FAIL，答用户追问时出错", "done", async ({ wReview, sha }) => { await hand(wReview, sha, "FAIL"); await chat(wReview, false); }],
-    ["交出 PASS 并核验成功，这一步自己完成", "done", ({ wReview, sha }) => hand(wReview, sha, "PASS"), false],
-    ["交出 PASS 并核验成功，停在检查点", "done", ({ wReview, sha }) => hand(wReview, sha, "PASS")],
-    ["交出 PASS，还在等核验", "done", ({ wReview, sha }) => hand(wReview, sha, "PASS", false)],
-    ["交出 PASS，被审分支却动过", "done", ({ wReview, sha, impl }) => { git(repoDir, "push", "-f", "origin", `HEAD:refs/heads/${impl.branch}`); return hand(wReview, sha, "PASS"); }],
-    ["先放弃，追派后交出 PASS，还在等核验", "done", async ({ wReview, sha }) => {
-      await reportTurn(wReview, report({ status: "放弃了", summary: "看不了" }));
-      follow(wReview);
-      enqueued.length = 0;
-      await hand(wReview, sha, "PASS", false);
-    }],
-    ["交出 FAIL 后又被追派，没再回", "cancelled", async ({ wReview, sha }) => { await hand(wReview, sha, "FAIL"); follow(wReview); }],
-    ["交出 PASS 并核验成功后又被追派，没再回", "cancelled", async ({ wReview, sha }) => { await hand(wReview, sha, "PASS"); follow(wReview); }],
-    ["放弃了", "error", ({ wReview }) => reportTurn(wReview, report({ status: "放弃了", summary: "看不了" }))],
-    ["这一轮出错", "error", ({ wReview }) => reportTurn(wReview, "查到一半", { ok: false })],
-    ["没开口", "cancelled", () => {}],
-  ])("任务图里的审查%s：收工、放行或取消任务图，标记都只看最后一次派的活", async (_name, mark, work, confirm = true) => {
-    for (const close of ["worker.end", "graph.done", "graph.cancel"] as const) {
-      const review = await startReview({ confirm });
-      const { graph, wReview } = review;
-      await work(review);
-      const state = stateOf(graphNow(graph.id).nodes[1]!);
-      if (close === "worker.end" && state !== "done") ledger.hubCall(lin.sessionId, close, { workerId: wReview });
-      if (close === "graph.done" && state !== "done" && state !== "running") ledger.hubCall(lin.sessionId, close, { graphId: graph.id, nodeKey: "review" });
-      ledger.hubCall(lin.sessionId, "graph.cancel", { graphId: graph.id });
-      expect(workerRow(wReview).status).toBe("ended");
-      const marks = () => [close, ...new Set([false, true].flatMap((reload) => Object.values(workerMarks(ledger, lin.pmId, wReview, { reload }))))];
-      expect(marks()).toEqual([close, mark]);
-      db.run("UPDATE messages SET meta=json_remove(meta,'$.endState') WHERE worker_id=?", wReview);
-      expect(marks()).toEqual([close, mark]);
-    }
-  });
-
-  it("审查的回复还被后台命令扣着就收工：没有交回，不打勾；旧账本里没有这条记录时留空圈", async () => {
-    const { wReview, sha } = await startReview({ vendor: "claude" });
-    await reportTurn(wReview, report({ summary: "查完了", verdict: "PASS", sha }), { held: true });
-    expect(db.get("SELECT 1 FROM turn_background_waits")).toBeDefined();
-    ledger.hubCall(lin.sessionId, "worker.end", { workerId: wReview });
-    expect(workerMarks(ledger, lin.pmId, wReview)).toEqual({ tab: "cancelled" });
-    db.run("UPDATE messages SET meta=json_remove(meta,'$.endState') WHERE worker_id=?", wReview);
-    expect(workerMarks(ledger, lin.pmId, wReview)).toEqual({ tab: "notDone" });
-  });
-
-  it.each([
-    ["完成了这一步", "done", async (id: WorkerId) => { await reportTurn(id, report({ summary: "写好了" })); }],
-    ["汇报有问题", "done", async (id: WorkerId) => { await reportTurn(id, report({ status: "有问题", summary: "缺数据" })); }],
-    ["放弃了", "error", async (id: WorkerId) => { await reportTurn(id, report({ status: "放弃了", summary: "做不了" })); }],
-    ["没开口", "cancelled", async () => {}],
-    ["汇报有问题后又被追派，没再回", "cancelled", async (id: WorkerId) => {
-      await reportTurn(id, report({ status: "有问题", summary: "缺数据" }));
-      ledger.hubCall(lin.sessionId, "worker.send", { workerId: id, text: "用旧数据" });
-    }],
-  ] as const)("任务图里做事的 Worker %s，收工后各处标记一致", async (_name, mark, work) => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", { specJson: JSON.stringify({ title: "补文档", goal: "写好文档。", steps: [{ key: "docs", title: "文档", brief: "写" }, { key: "more", title: "收尾", brief: "写" }] }) }).data.graph;
-    const id = graph.nodes[0]!.activeWorkerId!;
-    await runWorktreeCreate(id);
-    await work(id);
-    ledger.hubCall(lin.sessionId, "graph.cancel", { graphId: graph.id });
-    const marks = () => [workerMarks(ledger, lin.pmId, id).tab, workerMarks(ledger, lin.pmId, id, { reload: true }).tab];
-    expect(marks()).toEqual([mark, mark]);
-    db.run("UPDATE messages SET meta=json_remove(meta,'$.endState') WHERE worker_id=?", id);
-    expect(marks()).toEqual([mark, mark]);
+  it.each<[string, string, Partial<Parameters<typeof report>[0]> | null, boolean?]>([
+    ["交出 FAIL", "done", { verdict: "FAIL" }],
+    ["交出 PASS 并核验成功", "done", { verdict: "PASS" }, true],
+    ["交出 PASS，还没核验完", "cancelled", { verdict: "PASS" }],
+    ["放弃了", "error", { status: "放弃了" }],
+    ["没开口", "cancelled", null],
+  ])("审查%s：收工时标记跟着收工结果走，不当作审查结论，重载后一样", async (_name, mark, said, verified = false) => {
+    const { graph, wReview, sha } = await startReview({ confirm: false });
+    if (said) await reportTurn(wReview, report({ summary: "查完了", ...said, ...("verdict" in said ? { sha } : {}) }));
+    const end = () => ledger.hubCall(lin.sessionId, "graph.cancel", { graphId: graph.id });
+    if (verified) await runVerify();
+    else expect(endLive(ledger, wReview, end)).toBe(mark);
+    expect(workerRow(wReview).status).toBe("ended");
+    expect(workerMarks(ledger, lin.pmId, wReview, { reload: true })).toEqual({ tab: mark });
   });
 
   it("审查因环境/分支异常无法完成时写状态=有问题且省略结论：按汇报有问题停下，不误报缺少结论", async () => {

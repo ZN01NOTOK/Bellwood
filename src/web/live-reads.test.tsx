@@ -3,7 +3,8 @@ import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { createStore } from "zustand";
 import type { TurnSummary } from "../shared/turn.ts";
-import { workerEventOf, type Message, type SandboxApprovalSummary } from "../shared/index.ts";
+import type { WorkerEndState } from "../shared/task-groups.ts";
+import type { Message, SandboxApprovalSummary } from "../shared/index.ts";
 import type { DeviceRead, DeviceView } from "./devices.ts";
 import { DeviceReadsProvider, usePmStop, useWorkerNow, type PmStop, type WorkerNow } from "./data-view.ts";
 import { pmStopOf } from "./pm-stop.ts";
@@ -25,10 +26,9 @@ const turnOf = (over: Partial<TurnSummary> & Pick<TurnSummary, "id">): TurnSumma
 type Line = NonNullable<Parameters<typeof makeWorkerLine>[0]["line"]>;
 const lineOf = (id: number, line: Line) => makeWorkerLine({ id, conversationId: 1, createdAt: id * 1_000, line: { workerId: 3, workerConversationId: WORKER, ...line } });
 
-function workerState({ lines = [], session = { activity: "idle" }, own = [], turns, kind }: {
-  lines?: Message[]; session?: Partial<Parameters<typeof makeSession>[0]> | null; own?: Message[]; turns?: TurnSummary[]; kind?: "side_chat";
+function workerState({ lines = [], session = { activity: "idle" }, own = [], turns, kind, endState }: {
+  lines?: Message[]; session?: Partial<Parameters<typeof makeSession>[0]> | null; own?: Message[]; turns?: TurnSummary[]; kind?: "side_chat"; endState?: WorkerEndState;
 }): HubState {
-  const endState = lines.at(-1)?.meta?.endState as Line["endState"];
   return reducer(initialState, { type: "loaded", snapshot: makeSnapshot({
     pms: [makePm({ id: 1 })],
     conversations: [makeConvSnapshot(lines, { conversation: { id: 1, pmId: 1 } }), {
@@ -41,8 +41,7 @@ function workerState({ lines = [], session = { activity: "idle" }, own = [], tur
 const task = (id: number, status: Message["status"] = "replied") => makeMessage({ id, conversationId: WORKER, sender: "pm", status, createdAt: id * 1_000 });
 const report = (id: number, line: Line = {}) => lineOf(id, { event: "report", status: "done", ...line });
 const checked = { sha: "a".repeat(40), verification: "verified", reason: null, checkedAt: 5_000 } as const;
-const ended = (id: number, line: Line = {}) => lineOf(id, { event: "ended", status: null, ...line });
-const words = { status: "unformatted", summary: "Fixed" } as const;
+const ended = (id: number) => lineOf(id, { event: "ended", status: null });
 
 describe("what a Worker is doing now", () => {
   it.each([
@@ -56,11 +55,11 @@ describe("what a Worker is doing now", () => {
     ["no session", { session: null }, { state: "open", at: null }],
     ["idle side chat", { kind: "side_chat" as const }, { state: "unknown", at: null }],
     ["ended side chat", { kind: "side_chat" as const, lines: [ended(6)] }, { state: "done", at: 6_000 }],
-    ["ended, and no report is loaded", { lines: [ended(6, { endState: "done" })] }, { state: "done", at: 6_000 }],
-    ["reported and ended", { lines: [report(5), ended(6, { endState: "done" })] }, { state: "done", at: 5_000 }],
-    ["failed in the end", { lines: [report(5), ended(6, { endState: "failed" })] }, { state: "failed", at: 5_000 }],
-    ["cancelled in the end", { lines: [report(5), ended(6, { endState: "cancelled" })] }, { state: "cancelled", at: 6_000 }],
-    ["not set up", { lines: [lineOf(6, { event: "worktree_failed", status: null, endState: "failed" })] }, { state: "failed", at: 6_000 }],
+    ["ended, and no report is loaded", { lines: [ended(6)], endState: "done" }, { state: "done", at: 6_000 }],
+    ["reported and ended", { lines: [report(5), ended(6)], endState: "done" }, { state: "done", at: 5_000 }],
+    ["failed in the end", { lines: [report(5), ended(6)], endState: "failed" }, { state: "failed", at: 5_000 }],
+    ["cancelled in the end", { lines: [report(5), ended(6)], endState: "cancelled" }, { state: "cancelled", at: 6_000 }],
+    ["not set up", { lines: [lineOf(6, { event: "worktree_failed", status: null })], endState: "failed" }, { state: "failed", at: 6_000 }],
     ["reported done on a computer that does not say how it ended", { lines: [report(5), ended(6)] }, { state: "open", at: 6_000 }],
     ["verified on a computer that does not say how it ended", { lines: [report(5, { reportedVerdict: "PASS", reviewFact: checked, completedStep: true }), ended(6)] }, { state: "open", at: 6_000 }],
     ["replaced FAIL, open", { lines: [report(5, { reportedVerdict: "FAIL", reviewFact: { ...checked, replaced: true } })], turns: [turnOf({ id: 1, outcome: "ok" })] }, { state: "waiting", waitingFor: "pm", at: 20_000 }],
@@ -73,23 +72,14 @@ describe("what a Worker is doing now", () => {
     const fail = report(5, { reportedVerdict: "FAIL" });
     expect(workerNowOf(workerState({ lines: [fail], own: [task(8)], session: { activity: "working" } }), WORKER).state).toBe("working");
     expect(workerNowOf(workerState({ lines: [fail], own: [task(8, "queued")] }), WORKER)).toEqual({ state: "working", at: 8_000 });
-    expect(workerNowOf(workerState({ lines: [report(5), ended(9, { endState: "cancelled" })], own: [task(8)] }), WORKER)).toEqual({ state: "cancelled", at: 9_000 });
+    expect(workerNowOf(workerState({ lines: [report(5), ended(9)], own: [task(8)], endState: "cancelled" }), WORKER)).toEqual({ state: "cancelled", at: 9_000 });
   });
 
-  it("takes how a Worker ended from the snapshot, then from the line that says so, and keeps it when an old line is sent again", () => {
-    const at = 9_000;
-    const line = (endState?: Line["endState"]) => ended(9, endState && { endState });
-    const state = reducer(initialState, { type: "loaded", snapshot: makeSnapshot({
-      pms: [makePm({ id: 1 })],
-      conversations: [makeConvSnapshot([report(5, words)], { hasMore: true, conversation: { id: 1, pmId: 1 } }), {
-        ...makeConvSnapshot([], { workerId: 3, workerEnded: true, conversation: { kind: "worker", id: WORKER, pmId: 1 } }),
-        endState: "failed", workerLine: { messageId: 9, at, endedAt: at, line: workerEventOf(line())! },
-      }],
-    }) });
-    const after = (from: HubState, message: Message) => applyChange(from, changeOf(from.seq + 1, "message.updated", { message }));
-    expect(workerNowOf(state, WORKER)).toEqual({ state: "failed", at: 5_000 });
-    expect(workerNowOf(after(state, line()), WORKER).state).toBe("failed");
-    expect(workerNowOf(after(state, line("done")), WORKER).state).toBe("done");
+  it("takes how a Worker ended from the event that says so, and keeps it when the line of the end is sent again", () => {
+    const open = workerState({ lines: [report(5)] });
+    const over = applyChange(open, changeOf(open.seq + 1, "worker.ended", { pmId: 1, workerId: 3, conversationId: WORKER, endedAt: 9_000, endState: "failed" }));
+    expect(workerNowOf(over, WORKER)).toEqual({ state: "failed", at: 5_000 });
+    expect(workerNowOf(applyChange(over, changeOf(over.seq + 1, "message.updated", { message: ended(9) })), WORKER).state).toBe("failed");
   });
 
   it("waits for the user while a sandbox request is open", () => {

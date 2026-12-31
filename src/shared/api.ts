@@ -630,7 +630,7 @@ export interface ChangeDataMap {
   "task_graph.created": { graph: TaskGraph };
   "task_graph.updated": { graph: TaskGraph };
   "turn.updated": { turn: TurnSummary };
-  "worker.ended": { conversationId: ConversationId; workerId: WorkerId; pmId: PmId; endedAt: number };
+  "worker.ended": { conversationId: ConversationId; workerId: WorkerId; pmId: PmId; endedAt: number; endState?: import("./task-groups.ts").WorkerEndState };
 }
 
 export type Change = {

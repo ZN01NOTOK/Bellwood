@@ -261,7 +261,7 @@ function advanceWorkerLine(
     prev === undefined || message.id >= prev.messageId
       ? { messageId: message.id, at: message.createdAt, line, endedAt }
       : { ...prev, endedAt };
-  return { ...conversations, [line.workerConversationId]: { ...target, workerLine, ...(line.endState ? { endState: line.endState } : {}) } };
+  return { ...conversations, [line.workerConversationId]: { ...target, workerLine } };
 }
 
 function clearConversationStreaming(sessions: SessionState[], conversationId: ConversationId): SessionState[] {
@@ -629,7 +629,7 @@ function applyNewChange(state: HubState, change: Change): HubState {
     case "turn.updated":
       return applyTurnUpdate(next, change.data.turn);
     case "worker.ended": {
-      const { conversationId, workerId } = change.data;
+      const { conversationId, workerId, endState } = change.data;
       const view = state.conversations[conversationId];
       const sessions = clearConversationStreaming(state.sessions, conversationId);
       if (!view) return sessions === state.sessions ? next : { ...next, sessions };
@@ -644,7 +644,7 @@ function applyNewChange(state: HubState, change: Change): HubState {
           [conversationId]: {
             ...view,
             ...(patchId ? { workerId } : {}),
-            ...(patchEnded ? { workerEnded: true } : {}),
+            ...(patchEnded ? { workerEnded: true, ...(endState ? { endState } : {}) } : {}),
           },
         },
       };

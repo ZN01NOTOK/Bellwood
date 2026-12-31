@@ -36,9 +36,9 @@ export type WorkerLine = {
 };
 
 function resultEvidence(w: WorkersCtx, worker: WorkerDbRow, line: WorkerLine) {
-  if (line.event === "worktree_failed") return { endState: "failed" as const };
-  if (line.event === "ended") return resultAtClose(w.db, worker.id);
-  if (line.event !== "report" && line.event !== "turn_failed" || !ordinaryWorker(w.db, worker.id)) return;
+  if (line.event !== "ended" && line.event !== "report" && line.event !== "turn_failed") return;
+  if (!ordinaryWorker(w.db, worker.id)) return;
+  if (line.event === "ended") return { finalResult: resultAtClose(w.db, worker.id) };
   if (line.pending || (line.event === "report" && !line.summary && line.status === "unformatted")) return { answeredPmInput: null };
   const source = line.reportMeta?.sourceMessageId ?? null;
   return { answeredPmInput: assignmentForDelivery(w.db, worker, line.turnId, line.turnMessageId, source, line.event === "turn_failed") };

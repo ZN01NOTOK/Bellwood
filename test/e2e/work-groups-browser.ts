@@ -785,7 +785,7 @@ async function changes(t: TestContext, browser: Browser, dir: string) {
   for (const workerId of [ids.legacy! - 1, ids.legacy! - 2]) ledger.hubCall(session, "worker.end", { workerId });
   await done(page).click();
   const old = row(page, "worker:" + (ids.legacy! - 1));
-  await mark(old, "done");
+  await old.getByText("Cancelled").waitFor();
   await old.click();
   await panel(page).getByText(/^Ended /).first().waitFor();
   await workTab(page).click();

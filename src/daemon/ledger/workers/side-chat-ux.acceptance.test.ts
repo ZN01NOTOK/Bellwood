@@ -203,7 +203,7 @@ describe("side chat UX redesign daemon unchanged regression rules", () => {
       // 1. Real-time worker.ended is published immediately before session.end runs.
       expect(changes).toContainEqual({
         type: "worker.ended",
-        data: { conversationId: created.conversationId, workerId: created.workerId, pmId: fx.pmId, endedAt: clock },
+        data: { conversationId: created.conversationId, workerId: created.workerId, pmId: fx.pmId, endedAt: clock, endState: "done" },
       });
       // 2. No extra ended system message row in PM main conversation.
       expect(
@@ -247,7 +247,7 @@ describe("side chat UX redesign daemon unchanged regression rules", () => {
       ledger.hubCall(fx.pmSessionId, "worker.end", { workerId: taskWorker.id });
       expect(changes).toContainEqual({
         type: "worker.ended",
-        data: { conversationId: taskWorker.workerConversationId, workerId: taskWorker.id, pmId: fx.pmId, endedAt: clock },
+        data: { conversationId: taskWorker.workerConversationId, workerId: taskWorker.id, pmId: fx.pmId, endedAt: clock, endState: "cancelled" },
       });
       expect(db.get("SELECT pid FROM agent_sessions WHERE id = ?", taskSession.id)).toEqual({ pid: 42426 });
 
@@ -260,7 +260,7 @@ describe("side chat UX redesign daemon unchanged regression rules", () => {
       ledger.archivePm(fx.pmId);
       expect(changes).toContainEqual({
         type: "worker.ended",
-        data: { conversationId: archChat.conversationId, workerId: archChat.workerId, pmId: fx.pmId, endedAt: clock },
+        data: { conversationId: archChat.conversationId, workerId: archChat.workerId, pmId: fx.pmId, endedAt: clock, endState: "done" },
       });
       expect(db.get("SELECT pid FROM agent_sessions WHERE id = ?", archSession.id)).toEqual({ pid: 42427 });
       expect(

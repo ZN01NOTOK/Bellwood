@@ -275,7 +275,7 @@ export function feedItems(db: Db, shown: FeedRow[]) {
       ...(taskGroup ? { taskGroup } : {}),
       title: row.title,
       outcome: row.raw_status === "side_chat" ? "done" : detail.outcome,
-      ...endStateOf(db, row.id),
+      endState: endStateOf(db, row.id, detail),
       finishedAt: row.finished_at,
       ...(detail.failure ? { failure: detail.failure } : {}),
       prUrl: workerPr(db, detail),

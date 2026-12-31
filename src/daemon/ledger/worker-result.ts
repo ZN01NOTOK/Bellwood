@@ -8,12 +8,11 @@ import { effectiveAssignment, legacyCoverage, type Attribution } from "./worker-
 import { ordinaryWorkerSql } from "./group-status.ts";
 import { currentReviewFact } from "./review-currency.ts";
 import { userStoppedSql } from "./trigger-history-read.ts";
+import { isSideChatWorkerRow } from "./workers/kind.ts";
 
 interface ResultRow {
   conversation: number;
-  kind: string;
   ordinary: number;
-  endState: WorkerEndState | null;
   purged: number;
   ending: number | null;
   retained: string | null;
@@ -34,10 +33,9 @@ interface WorkerResult {
 
 type ResultMeta = WorkerMessageMeta & { answeredPmInput?: Attribution };
 
-function resultRow(db: Db, workerId: number, before = Number.MAX_SAFE_INTEGER) {
+function resultRow(db: Db, workerId: number) {
   return db.get<ResultRow>(
-    `SELECT w.worker_conversation_id conversation, w.kind, ${ordinaryWorkerSql} ordinary,
-       e.meta->>'$.endState' endState,
+    `SELECT w.worker_conversation_id conversation, ${ordinaryWorkerSql} ordinary,
        EXISTS(SELECT 1 FROM conversation_purges WHERE conversation_id=w.worker_conversation_id) purged,
        e.id ending,e.meta->'$.finalResult' retained,m.id,m.meta,m.dedupe_key key,${userStoppedSql} stopped
      FROM workers w
@@ -46,9 +44,9 @@ function resultRow(db: Db, workerId: number, before = Number.MAX_SAFE_INTEGER) {
        AND json_valid(e.meta) AND e.meta->>'$.event'='ended' AND e.meta->>'$.workerId'=w.id
        AND e.meta->>'$.workerConversationId'=w.worker_conversation_id
      LEFT JOIN messages m ON m.id=(SELECT id FROM messages WHERE worker_id=w.id AND conversation_id=w.pm_conversation_id
-       AND sender='system' AND kind='worker' AND json_valid(meta) AND id<?
+       AND sender='system' AND kind='worker' AND json_valid(meta)
        AND meta->>'$.event' IN ('report','turn_failed','worktree_failed') ORDER BY id DESC LIMIT 1)
-     WHERE w.id=?`, before, workerId)!;
+     WHERE w.id=?`, workerId)!;
 }
 
 export function observedReportPr(line: WorkerMessageMeta) {
@@ -99,66 +97,11 @@ export function currentWorkerResult(db: Db, workerId: number): WorkerResult {
   return classify(db, workerId, resultRow(db, workerId));
 }
 
-/** The assignment that still applies, and the reply of the last turn that took it. None is left once its messages are gone. */
-function lastTask(db: Db, workerId: number, row: ResultRow) {
-  const worker = { id: workerId, worker_conversation_id: row.conversation };
-  const id = effectiveAssignment(db, worker, "current");
-  if (id === undefined) return null;
-  const task = db.get<{ status: string | null; asked: number; reply: number | null }>(
-    `SELECT status,meta->>'$.pendingTurn' IS NOT NULL asked,(SELECT t.reply_message_id FROM turn_inputs i JOIN turns t ON t.id=i.turn_id
-       WHERE i.message_id=messages.id ORDER BY t.id DESC LIMIT 1) reply FROM messages WHERE id=?`, id)!;
-  return { id, ...task, open: task.status !== "failed" && id !== effectiveAssignment(db, worker, "continuation") };
-}
-
-function plainEnd(db: Db, workerId: number, row: ResultRow, line: ResultMeta | null): WorkerEndState | null {
-  const before = line?.event === "turn_failed" ? resultRow(db, workerId, row.id!) : null;
-  if (before?.meta) {
-    if (row.purged) return null;
-    // A failed answer to the user changes nothing about an assignment that was already settled.
-    if (db.get("SELECT 1 FROM messages WHERE id=? AND sender='user'", line!.turnMessageId ?? null)) {
-      const end = plainEnd(db, workerId, { ...before, retained: null }, JSON.parse(before.meta) as ResultMeta);
-      if (end === "done" || end === "failed") return end;
-    }
-  }
-  const result = classify(db, workerId, row);
-  if (result.id !== undefined) return result.failure || result.report?.status === "gave_up" ? "failed" : "done";
-  if (result.outcome !== "cancelled") return null;
-  if (line?.event !== "report" || plainReportOf(line) !== "empty") return "cancelled";
-  // A reply without words settles nothing for the PM, but the Worker did finish its assignment.
-  const task = lastTask(db, workerId, row);
-  return task ? !task.open && task.status !== "failed" && !task.asked && task.id < row.id! ? "done" : "cancelled" : null;
-}
-
-/** A review or a step of a graph. A review that waits to be verified is handed in, but has no line for the PM yet. */
-function stepEnd(db: Db, workerId: number, row: ResultRow, line: ResultMeta | null): WorkerEndState | null {
-  const task = lastTask(db, workerId, row);
-  if (!task) return row.purged ? null : "cancelled";
-  if (task.open) return "cancelled";
-  const from = task.reply ?? task.id;
-  const queued = db.get<{ id: number | null }>(`SELECT max(params->>'$.reportMessageId') id FROM actions
-    WHERE type='review.verify' AND params->>'$.workerId'=?`, workerId)!.id ?? 0;
-  if (line && row.id! > Math.max(from, queued)) {
-    if (line.event === "turn_failed") return row.stopped === 1 ? "cancelled" : row.stopped === 0 ? "failed" : null;
-    return line.status === "gave_up" ? "failed" : "done";
-  }
-  if (queued >= from) return "done";
-  return row.ending === null ? "cancelled" : null;
-}
-
-/** Whether the last assignment was handed back, whatever that says and whatever a review found. Null when the record does not tell. */
-function decideEnd(db: Db, workerId: number, row: ResultRow): WorkerEndState | null {
-  if (row.kind === "side_chat") return "done";
-  const line = row.meta ? JSON.parse(row.meta) as ResultMeta : null;
-  if (line?.event === "worktree_failed") return "failed";
-  if (line?.completedStep) return "done";
-  return row.ordinary ? plainEnd(db, workerId, row, line) : stepEnd(db, workerId, row, line);
-}
-
-/** What the ledger kept when the Worker ended. One that ended before that was kept is judged by the evidence still on record. */
-export function endStateOf(db: Db, workerId: number): { endState?: WorkerEndState } {
-  const row = resultRow(db, workerId);
-  const endState = row.endState ?? decideEnd(db, workerId, row);
-  return endState ? { endState } : {};
+/** The mark of an ended Worker: its result in Done, except that a review that found problems ended normally. */
+export function endStateOf(db: Db, workerId: number, result = currentWorkerResult(db, workerId)): WorkerEndState {
+  if (isSideChatWorkerRow(db, workerId)) return "done";
+  if (result.outcome === "cancelled") return "cancelled";
+  return result.failure || result.report?.status === "gave_up" ? "failed" : "done";
 }
 
 function selected(result: WorkerResult): Attribution {
@@ -166,16 +109,11 @@ function selected(result: WorkerResult): Attribution {
 }
 
 export function resultAtClose(db: Db, workerId: number) {
-  const row = resultRow(db, workerId);
-  return { ...endStateOf(db, workerId), ...(row.ordinary ? { finalResult: selected(classify(db, workerId, row)) } : {}) };
+  return selected(currentWorkerResult(db, workerId));
 }
 
 export function retainWorkerResult(db: Db, workerId: number) {
   const row = resultRow(db, workerId);
-  const { endState } = endStateOf(db, workerId);
-  if (row.ending !== null && row.endState === null && endState) {
-    db.run("UPDATE messages SET meta=json_set(meta,'$.endState',?) WHERE id=?", endState, row.ending);
-  }
   if (!row.ordinary || row.retained !== null || row.purged) return;
   if (row.ending !== null) {
     db.run("UPDATE messages SET meta=json_set(meta,'$.finalResult',json(?)) WHERE id=?",

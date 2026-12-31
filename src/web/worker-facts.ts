@@ -22,7 +22,7 @@ export function reportStatus(report?: Pick<GroupReport, "status" | "reportedVerd
   return report?.status === "problem" ? "flagged" : null;
 }
 
-/** How a Worker ended. The computer it is on may run a version that does not say so, and then only a side chat, which has no assignment, is certain. */
+/** How a Worker ended. The computer it is on may run a version that does not say so, and then only a side chat, which has no result, is certain. */
 export const endStateOf = ({ workerKind, endState }: Pick<ConversationView, "workerKind" | "endState">): WorkerEndState | undefined =>
   workerKind === "side_chat" ? "done" : endState;
 

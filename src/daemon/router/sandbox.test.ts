@@ -101,6 +101,7 @@ describe("Router 无沙箱启动（对齐 PM）与调度令牌守卫", () => {
       expect(files.env[ENV_HUB_SOCK]).toBe(hubSock);
       expect(files.env.PATH).toBe(`${hubBinDir}${delimiter}/usr/bin:/bin`);
       expect(files.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
+      expect(files.env.CLAUDE_CODE_ARTIFACT, vendor).toBeUndefined();
       expect(files.readonly, vendor).toBeUndefined();
       expect(files.writeScope, vendor).toBeUndefined();
 

@@ -2302,7 +2302,6 @@ exports[`迁移前快照：声明表 > VENDOR_SPECS 1`] = `
         "color": "这个命令只能在终端界面里用",
         "config": "这个命令会改 claude 自己的设置，这里不能用；要改请在终端里打开 claude",
         "debug": "这个命令会改 claude 自己的设置，这里不能用；要改请在终端里打开 claude",
-        "design": "账号相关的命令这里不能用，请在终端里打开 claude",
         "design-consent": "账号相关的命令这里不能用，请在终端里打开 claude",
         "design-revoke": "账号相关的命令这里不能用，请在终端里打开 claude",
         "doctor": "这个命令只能在终端界面里用",

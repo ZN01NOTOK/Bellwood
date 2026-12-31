@@ -82,7 +82,7 @@ export default defineVendor({
         "__remote-workflow",
         "workflow-launch-exec",
       ]),
-      ...blockedCommands(ACCOUNT_BLOCKED, ["login", "logout", "usage-credits", "extra-usage", "design", "design-consent", "design-revoke"]),
+      ...blockedCommands(ACCOUNT_BLOCKED, ["login", "logout", "usage-credits", "extra-usage", "design-consent", "design-revoke"]),
       ...blockedCommands(TERMINAL_BLOCKED, ["doctor", "checkup", "color", "focus", "reload-plugins", "heapdump"]),
     },
   },

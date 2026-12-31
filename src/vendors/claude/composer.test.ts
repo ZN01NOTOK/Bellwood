@@ -56,13 +56,15 @@ describe("隐藏和拦截（方案第 5 节 8、9）", () => {
     }
   });
 
-  it("/design 和它的同类 design-consent、design-revoke 一样藏（账号相关，实测 builtin）", () => {
-    for (const name of ["design", "design-consent", "design-revoke"]) {
+  it("design-consent、design-revoke 照样藏（账号相关，实测 builtin）；/design 和 design-sync 放行", () => {
+    for (const name of ["design-consent", "design-revoke"]) {
       expect(c.isHiddenCommand(builtin(name)), name).toBe(true);
       expect(c.blockReason(`/${name}`, null), name).toMatch(/终端/);
     }
-    // design-sync 是别的功能（推设计系统），不在名单里
-    expect(c.isHiddenCommand(builtin("design-sync"))).toBe(false);
+    for (const name of ["design", "design-sync"]) {
+      expect(c.isHiddenCommand(builtin(name)), name).toBe(false);
+      expect(c.blockReason(`/${name} 登录页`, null), name).toBeNull();
+    }
   });
 
   it("用户自己的命令、skill 叫 debug、new、reset 这类名字：列表里留着（只藏 builtin）", () => {

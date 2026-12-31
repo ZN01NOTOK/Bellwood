@@ -1,4 +1,4 @@
-import { MATH_MAX_CHARS } from "./limits.ts";
+import { MATH_MAX_CHARS, MATH_WAIT_CHARS } from "./limits.ts";
 
 /** A formula in text. `end` is the offset after its closing mark. */
 export interface MathSpan {
@@ -42,6 +42,19 @@ function canCloseDollar(source: string, from: number, at: number): boolean {
   return /[\w)}\]'!|]$/.test(body) && !/^[A-Za-z_]\w+$/.test(body) && rest[0] !== body[0];
 }
 
+/** A word before any sign, as in `$5, then`, or an amount in a table or for a unit, such as `$5 |` and `$5/month`. */
+const PLAIN = /^[^\\^_=+<>{]*\s\(?[A-Za-z]{2}|^\d[\d.,]*\w?(?:\s*\||\/[A-Za-z]{2})/;
+const TWO_WORDS = /(?:\s\(?[A-Za-z]{2,}){2}/;
+
+/** Whether text after an opening mark still looks like a common formula in one line, so that a reply can hold it back until it ends. Once it does not, more text never changes that. */
+function isWorthWait(opening: Opening, body: string): boolean {
+  if (body.length > MATH_WAIT_CHARS || body.includes("\n")) return false;
+  if (opening[0] === "$" && PLAIN.test(body)) return false;
+  // Words in braces belong to a formula, as in `\text{if x is even}`.
+  const bare = body.replace(/\{[^{}]*\}?/g, "{}");
+  return !CJK.test(bare) && !TWO_WORDS.test(bare);
+}
+
 const isBlank = (body: string) => !/\S/.test(body);
 
 function scan(source: string, at: number, opening: Opening, isBlock: boolean): MathSpan | "open" | null {
@@ -67,7 +80,7 @@ function scan(source: string, at: number, opening: Opening, isBlock: boolean): M
     if (token[0] === "\n" && !isBlock) return null;
     if (token[0] === "$" && (opening === "$" || token.length > 1)) return null;
   }
-  return isBlock && source.length - from <= MATH_MAX_CHARS ? "open" : null;
+  return (isBlock ? source.length - from <= MATH_MAX_CHARS : isWorthWait(opening, source.slice(from))) ? "open" : null;
 }
 
 /** The formula that takes whole lines and starts at `at`, where a block of Markdown starts. It is "open" when the text ends before the formula, or its opening mark, does. */
@@ -77,9 +90,9 @@ export function mathBlockAt(source: string, at: number): MathSpan | "open" | nul
   return opening === "$$" || opening === "\\[" ? scan(source, at, opening, true) : null;
 }
 
-/** The formula in a paragraph that starts at `at`. */
-export function mathInlineAt(source: string, at: number): MathSpan | null {
+/** The formula in a paragraph that starts at `at`. It is "open" while the text ends before it does and it is worth the wait. */
+export function mathInlineAt(source: string, at: number): MathSpan | "open" | null {
+  if (source[at] === "\\" && at === source.length - 1) return "open";
   const opening = openingAt(source, at);
-  const span = opening && scan(source, at, opening, false);
-  return span === "open" ? null : span;
+  return opening && scan(source, at, opening, false);
 }

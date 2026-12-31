@@ -30,13 +30,11 @@ const QUESTION = "`$x$` 用哪个，$L_1$ 还是 \\(L_2\\)？";
 const ANSWERS = ["$L_1$ 范数", "\\(L_2\\) 范数", "预算 $5"];
 const PRICE = "Budget $5 per user";
 const AFTER_QUOTE = "引用后的文字照常显示";
-const LIVE = `> \`\`\`sh\n> $$\n> \`\`\`\n\n${AFTER_QUOTE}。${PRICE}/month 起。\n\n- 步骤\n\n  \`\`\`sh\n  make\n    \`\`\`\n\n$$\nx = \\frac{1}{2}\n+ y\n$$\n\n所以 $z^2$ 成立，后面还有一句话。`;
+const LIVE = `> \`\`\`sh\n> $$\n> \`\`\`\n\n${AFTER_QUOTE}。${PRICE}/month 起。\n\n- 步骤\n\n  \`\`\`sh\n  make\n    \`\`\`\n\n$$\nx = \\frac{1}{2}\n+ y\n$$\n\n所以 $z^2$ 成立，根是 $x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$，后面还有一句话。`;
 
 interface PageGlobals {
-  document: { documentElement: { scrollWidth: number; clientWidth: number }; querySelectorAll(selector: string): Iterable<{ textContent: string | null }> };
-  requestAnimationFrame(fn: () => void): number;
+  document: { documentElement: { scrollWidth: number; clientWidth: number } };
   __bad: string[];
-  __price: boolean;
 }
 
 let browser: Browser;
@@ -124,6 +122,47 @@ async function checkText(page: Page, scope: string) {
   assert.ok(await wide(page) <= 0, "the page does not scroll sideways");
 }
 
+/** Notes each frame in which a person can see the source of a formula, or in which the price goes away. The desktop covers text that is on the page already but not due yet. */
+const watch = (selector: string) => String.raw`(() => {
+  const SOURCE = /\\frac|\\sqrt|\$[xz]/;
+  const lastOf = (value) => Number.parseFloat(value.split(",").at(-1).trim().split(" ")[1]);
+  const isSeen = (node) => {
+    const range = document.createRange();
+    range.setStart(node, node.data.search(SOURCE));
+    range.setEnd(node, node.length);
+    const { left, top } = range.getClientRects()[0];
+    for (let el = node.parentElement; el; el = el.parentElement) {
+      const { visibility, maskImage, maskPosition, maskSize } = el.style;
+      if (visibility === "hidden") return false;
+      if (!maskImage) continue;
+      const box = el.getBoundingClientRect();
+      const y = top - box.top + 2;
+      const lineTop = lastOf(maskPosition);
+      if (y < lineTop) return true;
+      if (y > lineTop + lastOf(maskSize)) return false;
+      const stops = [...maskImage.split("linear-gradient").at(-1).matchAll(/rgba?\(0, 0, 0(?:, ([\d.]+))?\) ([\d.]+)px/g)].filter(([, alpha = "1"]) => alpha > 0.05);
+      return !stops.length || Number(stops.at(-1)[2]) > left - box.left + 2;
+    }
+    return true;
+  };
+  globalThis.__bad = [];
+  let hadPrice = false;
+  const look = () => {
+    let hasPrice = false;
+    let hasParagraph = false;
+    for (const root of document.querySelectorAll(${JSON.stringify(selector)})) {
+      hasPrice ||= root.textContent.includes(${JSON.stringify(PRICE)});
+      hasParagraph ||= root.textContent.includes(${JSON.stringify(AFTER_QUOTE)});
+      const texts = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      while (texts.nextNode()) if (SOURCE.test(texts.currentNode.data) && isSeen(texts.currentNode)) __bad.push(root.textContent);
+    }
+    if (hadPrice && !hasPrice && hasParagraph) __bad.push("the price went away");
+    hadPrice ||= hasPrice;
+    requestAnimationFrame(look);
+  };
+  look();
+})()`;
+
 void describe("formulas", () => {
   void it("desktop chat and question, light and dark", async (t) => {
     for (const theme of ["light", "dark"] as const) {
@@ -171,30 +210,20 @@ void describe("formulas", () => {
     const prose = isPhone ? ".markdown" : ".t-prose";
     const live = isPhone ? "phone" : "live";
     const page = await open(t, `c/${ids[`c.${live}`]}`, { isPhone });
+    // The program that draws formulas comes a little late.
+    await page.route(/katex.*\.js/, async (route) => { await new Promise((done) => setTimeout(done, 150)); await route.continue(); });
     await page.getByText("在。").waitFor();
-    await page.evaluate(([selector, price]) => {
-      const g = globalThis as unknown as PageGlobals;
-      g.__bad = [];
-      g.__price = false;
-      const look = () => {
-        for (const node of g.document.querySelectorAll(selector)) if (/\\frac/.test(node.textContent ?? "")) g.__bad.push(node.textContent!);
-        const isPriceShown = [...g.document.querySelectorAll(selector)].some((node) => node.textContent?.includes(price));
-        if (g.__price && !isPriceShown) g.__bad.push("the price went away");
-        g.__price ||= isPriceShown;
-        g.requestAnimationFrame(look);
-      };
-      look();
-    }, [prose, PRICE] as const);
+    await page.evaluate(watch(prose));
     const sessionId = ids[`${live}Session`]!;
     const { messageId } = server.ledger.postUserMessage({ conversationId: ids[`c.${live}`]!, clientId: `${live}-1`, text: "推导" });
     const at = Date.now();
     server.ledger.applyDriverEvent(sessionId, { type: "message.delivered", messageIds: [messageId], at });
     server.ledger.applyDriverEvent(sessionId, { type: "message.processing", messageIds: [messageId], at });
-    for (let i = 4; i < LIVE.length + 4; i += 4) {
-      server.ledger.applyDriverEvent(sessionId, { type: "agent.text_delta", delta: LIVE.slice(i - 4, i), at: Date.now() });
-      await page.waitForTimeout(60);
+    for (let i = 12; i < LIVE.length + 12; i += 12) {
+      server.ledger.applyDriverEvent(sessionId, { type: "agent.text_delta", delta: LIVE.slice(i - 12, i), at: Date.now() });
+      await page.waitForTimeout(40);
       // The formula after it has not come yet.
-      if (LIVE.indexOf("make") < i && LIVE.indexOf("make") >= i - 4) await page.locator(prose, { hasText: AFTER_QUOTE }).first().waitFor();
+      if (LIVE.indexOf("make") < i && LIVE.indexOf("make") >= i - 12) await page.locator(prose, { hasText: AFTER_QUOTE }).first().waitFor();
     }
     server.ledger.applyDriverEvent(sessionId, { type: "agent.text", uuid: "live-text", text: LIVE, at: Date.now() });
     server.ledger.applyDriverEvent(sessionId, { type: "turn.ended", ok: true, interrupted: false, messageIds: [messageId], durationMs: 3_000, at: Date.now() });
@@ -202,11 +231,10 @@ void describe("formulas", () => {
     await page.waitForTimeout(500);
     await keep(page, `${isPhone ? "phone" : "desktop"}-streaming`);
     await page.locator(".nc-playing").waitFor({ state: "detached", timeout: 20_000 });
-    await page.locator(`${prose} [data-math]`).nth(1).waitFor();
-    assert.equal(await page.locator(`${prose} [data-math]`).count(), 2);
-    // The first formula shows as it was written while KaTeX loads.
+    await page.locator(`${prose} [data-math]`).nth(2).waitFor();
+    assert.equal(await page.locator(`${prose} [data-math]`).count(), 3);
     const bad = await page.evaluate(() => (globalThis as unknown as PageGlobals).__bad);
-    assert.deepEqual([...new Set(bad)].filter((text) => !text.includes("$$\nx = \\frac{1}{2}\n+ y\n$$")), []);
+    assert.deepEqual([...new Set(bad)], []);
     await keep(page, `${isPhone ? "phone" : "desktop"}-streamed`);
   });
 });

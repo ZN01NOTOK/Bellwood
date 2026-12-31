@@ -153,8 +153,8 @@ describe("a reply that is being written", () => {
   });
 
   it("shows a formula without spaces on the desktop as whole as a word", () => {
-    for (const part of ["$", "$x", "$x^{2", "$x^{2}"]) expect(settledLength(`得 ${part}`), part).toBe(2);
-    expect(settledLength("得 $x^{2}$")).toBe(9);
+    for (const part of ["$", "$x", "$x^{2", "$x^{2}", "$x^{2}$"]) expect(settledLength(`得 ${part}`), part).toBe(2);
+    expect(settledLength("得 $x^{2}$，")).toBe(10);
   });
 
   it.each<[string, string]>([

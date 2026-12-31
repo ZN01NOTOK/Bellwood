@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { displayText } from "./markdown-files.ts";
+import { createFormulaLookout } from "./stream-formulas.ts";
 import { createStreamPacer } from "./stream-pacer.ts";
 import type { LiveStreamStore, LiveStreamEntry } from "./stream-store.ts";
 import { splitMarkdownBlocks, stabilizeStreamingTail } from "./streaming-markdown.ts";
@@ -23,7 +24,7 @@ export interface StreamedBlocks {
 /** Paces the text of a running reply and splits it, so finished blocks never render again. */
 export function useStreamedBlocks(text: string): StreamedBlocks {
   const [visible, setVisible] = useState(text);
-  const [pacer] = useState(() => createStreamPacer({ initialText: text, onUpdate: setVisible }));
+  const [pacer] = useState(() => createStreamPacer({ initialText: text, formulasAhead: createFormulaLookout(), onUpdate: setVisible }));
   useLayoutEffect(() => { pacer.setTarget(text); }, [text, pacer]);
   useEffect(() => {
     const media = window.matchMedia?.("(prefers-reduced-motion: reduce)");

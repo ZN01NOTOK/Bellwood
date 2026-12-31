@@ -1,0 +1,24 @@
+@import "katex/dist/katex.min.css";
+
+[data-math="block"] {
+  overflow: auto hidden;
+  padding-block: 0.25em;
+}
+[data-math] .katex-display {
+  margin: 0;
+}
+[data-math="display"] {
+  display: inline-block;
+  max-width: 100%;
+  overflow: auto hidden;
+  padding-block: 0.25em;
+  vertical-align: middle;
+}
+.math-wide {
+  display: inline-flex;
+  max-width: 100%;
+  overflow: auto hidden;
+}
+.markdown [data-math="block"] {
+  margin-block: 0.75em;
+}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import { ANSWERED_NOTICE_MS } from "../limits.ts";
+import { MathText } from "./formula.tsx";
 import { useDismissGuard, usePressGuard } from "../use-press-guard.ts";
 import { useTakeFocus } from "../use-take-focus.ts";
 import { TargetIconButton } from "./button.tsx";
@@ -79,7 +80,7 @@ export function Question(props: QuestionProps) {
       }}
     >
       <div className="t-question-head">
-        <div ref={textScroll} className="t-question-text"><p role={answeredElsewhere ? "status" : undefined}>{answeredElsewhere ? "Already answered" : text}</p></div>
+        <div ref={textScroll} className="t-question-text"><p role={answeredElsewhere ? "status" : undefined}>{answeredElsewhere ? "Already answered" : <MathText>{text}</MathText>}</p></div>
         <PageTurner subject={subject} pages={pages} />
         {onFold && <TargetIconButton quiet aria-label="Not now" {...guard("fold", onFold)}><X /></TargetIconButton>}
       </div>
@@ -95,7 +96,7 @@ export function Question(props: QuestionProps) {
             {...guard(`${i}`, () => onAnswer(answer), !still)}
           >
             <span className="t-answer-letter">{String.fromCharCode(65 + i)}</span>
-            <span className="t-answer-name">{answer}</span>
+            <span className="t-answer-name"><MathText>{answer}</MathText></span>
             {answer === sending ? <span className="t-answer-end"><Loader label="Sending" /></span> : answer === answered ? <span className="t-answer-end"><Check aria-label="Your answer" /></span> : answer === recommended && <span className="t-answer-end">Recommended</span>}
           </button>
         ))}

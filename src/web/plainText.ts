@@ -1,8 +1,12 @@
+import { replaceMath } from "../shared/math.ts";
+
+/** The words of Markdown. Code and formulas keep every character. */
 export function stripMarkdown(text: string): string {
   const code: string[] = [];
-  const stripped = text
+  const keep = (part: string) => `\u0000${code.push(part) - 1}\u0000`;
+  const stripped = replaceMath(text
     .replace(/^ {0,3}(`{3,}|~{3,})[^\n]*$/gm, "")
-    .replace(/`+([^`]*)`+/g, (_, inner: string) => `\u0000${code.push(inner) - 1}\u0000`)
+    .replace(/`+([^`]*)`+/g, (_, inner: string) => keep(inner)), (_, raw) => keep(raw.replace(/\s+/g, " ")))
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/^ {0,3}(#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)/gm, "")

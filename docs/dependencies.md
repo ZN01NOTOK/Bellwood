@@ -41,6 +41,7 @@ Only direct dependencies in `package.json` and `apps/windows/Cargo.toml` are lis
 - `clsx` and `tailwind-merge`: Class merging in `cn()` (`lib/utils.ts`). `class-variance-authority`: button variants (`ui/button.tsx`).
 - `qrcode-generator`: QR code rendering in `src/web/qr-path.ts` and terminal QR output in `src/feishu/main.ts`.
 - Markdown rendering: `react-markdown`, `remark-gfm`, `remark-breaks`, `remark-cjk-friendly`, and `remark-cjk-friendly-gfm-strikethrough` (`markdown-files.ts`, `components/Markdown.tsx`, `ui/prose.tsx`).
+- Formulas: `katex`, loaded with its styles and fonts when the first formula shows (`ui/formula.tsx`). Keep its range in step with the one in `mermaid`, so that both load the same copy. `src/shared/math.ts` decides what is a formula, because the usual Markdown extension for formulas and its forks read `$5 and $10` as one, know no `\[…\]` inside a sentence, take seconds for thousands of unclosed marks and bring a second KaTeX.
 - Syntax highlighting: `shiki` (`highlight.ts`).
 - Charts and diagrams: `mermaid`, `vega`, `vega-lite`, `vega-embed`, `vega-interpreter`, and `dompurify` (`charts/`).
 

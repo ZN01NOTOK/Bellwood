@@ -5,6 +5,7 @@ import { CHART_CLOSED_ATTR } from "../charts/remark-chart-blocks.ts";
 import { codeSource, languageOf, TargetCodeBlock } from "../components/CodeBlock.tsx";
 import { cn } from "../lib/utils.ts";
 import { SENT_FILE_ATTR } from "../markdown-files.ts";
+import { MarkdownMath } from "./formula.tsx";
 import { TargetImage } from "./image.tsx";
 
 export interface ProseFence {
@@ -72,7 +73,7 @@ function ProsePre({ children }: React.ComponentProps<"pre">) {
 }
 
 // These stay the same objects, so that a reply that grows keeps its pictures and charts.
-const PARTS = { a: ProseLink, img: ProseImage, table: ProseTable, pre: ProsePre };
+const PARTS = { a: ProseLink, img: ProseImage, table: ProseTable, pre: ProsePre, math: MarkdownMath };
 
 /** Markdown in the message text. Headings keep their level and have the size of the text. */
 export const TargetProse = memo(function TargetProse({ text, remarkPlugins, fence, opens }: ProseHandlers & {

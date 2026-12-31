@@ -86,6 +86,9 @@ importers:
       jsonc-parser:
         specifier: ^3.3.1
         version: 3.3.1
+      katex:
+        specifier: ^0.18.10
+        version: 0.18.10
       lru-cache:
         specifier: ^11.5.3
         version: 11.5.3

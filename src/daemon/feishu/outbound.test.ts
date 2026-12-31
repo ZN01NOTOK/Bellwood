@@ -309,3 +309,16 @@ describe("裸网址后面的本机文件", () => {
     expect(splitFeishuMarkdown("见 https://x.com/1，[报告](/tmp/a.md)")).toEqual(["见 https://x.com/1，报告"]);
   });
 });
+
+describe("飞书卡片里的公式", () => {
+  it.each([
+    ["质能 $E=mc^2$ 和 \\(a\\\\b\\)。", "质能 `$E=mc^2$` 和 `\\(a\\\\b\\)`。"],
+    ["得：\n\\[\na\n\n+ b_1 \\\\\n\\]\n完", "得：\n```\n\\[\na\n\n+ b_1 \\\\\n\\]\n```\n完"],
+    ["- 步\n  $$\n  x_1\n  $$\n- 二", "- 步\n  `$$ x_1 $$`\n- 二"],
+    ["见 [式 $x$](/tmp/a.md) 和 `$y$`", "见 式 `$x$` 和 `$y$`"],
+    ["从 $5 涨到 $10，$HOME 和 $PATH", "从 $5 涨到 $10，$HOME 和 $PATH"],
+  ])("放进代码样式，反斜杠不丢：%j", (text, expected) => {
+    expect(feishuMarkdownPrefix(text)).toBe(expected);
+    expect(feishuMarkdownPrefix(expected)).toBe(expected);
+  });
+});

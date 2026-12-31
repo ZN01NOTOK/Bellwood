@@ -1,3 +1,5 @@
+import { mathBlockInLine, mathIn } from "../shared/math.ts";
+
 export interface MarkdownBlockSplit {
   readonly frozen: readonly string[];
   readonly tail: string;
@@ -27,9 +29,15 @@ export function splitMarkdownBlocks(source: string): MarkdownBlockSplit {
   let start = 0;
   let cursor = 0;
   let fence = "";
+  let mathEnd = 0;
   for (const match of source.matchAll(/[^\n]*\n/g)) {
     const line = match[0];
+    if (!fence && cursor >= mathEnd) {
+      const math = mathBlockInLine(source, cursor);
+      if (math) mathEnd = math === "open" ? source.length : math.end;
+    }
     cursor += line.length;
+    if (cursor <= mathEnd) continue;
     const marker = fenceOf(line);
     if (marker && !fence) fence = marker;
     else if (marker && marker.startsWith(fence) && line.trim() === marker) fence = "";
@@ -43,10 +51,24 @@ export function splitMarkdownBlocks(source: string): MarkdownBlockSplit {
   return { frozen, tail: source.slice(start) };
 }
 
+/** Hides the formulas of a text, so that their signs do not read as marks of Markdown. The text ends where a formula starts that is still being written, at `open`. */
+export function maskMath(text: string): { masked: string; open: number } {
+  const { found, open } = mathIn(text);
+  let masked = "";
+  let at = 0;
+  for (const { start, end } of found) {
+    masked += text.slice(at, start) + ".".repeat(end - start);
+    at = end;
+  }
+  return { masked: masked + text.slice(at, open < 0 ? undefined : open), open };
+}
+
 export function stabilizeStreamingTail(tail: string): string {
   if (/^ {0,3}(`{3,}|~{3,})/m.test(tail)) return tail;
+  const { masked, open } = maskMath(tail);
+  if (open >= 0) tail = tail.slice(0, open);
   const stack: string[] = [];
-  for (const match of tail.matchAll(/\\.|`+|\*\*|~~|__/g)) {
+  for (const match of masked.matchAll(/\\.|`+|\*\*|~~|__/g)) {
     const token = match[0];
     if (token === stack.at(-1)) stack.pop();
     else if (!token.startsWith("\\") && !stack.at(-1)?.startsWith("`")) stack.push(token);

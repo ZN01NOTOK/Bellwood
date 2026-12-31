@@ -245,6 +245,7 @@ export const UI_PARTS = {
   settingsRow: "src/web/components/SettingsList.tsx",
   messageBox: "src/web/components/Composer.tsx",
   codeBlock: "src/web/components/CodeBlock.tsx",
+  formula: "src/web/ui/formula.tsx",
   modelPicker: "src/web/components/ModelPicker.tsx",
 } as const;
 
@@ -317,6 +318,7 @@ export const UI_PART_EXPORTS: Record<keyof typeof UI_PARTS | keyof typeof UI_PAR
     shared: ["languageOf", "codeSource"],
     legacy: ["BarButton", "CopyCodeButton", "codeElementOf", "CodeBody", "CodeView", "CodeBlock"],
   },
+  formula: { target: ["MathText"], shared: ["MarkdownMath"] },
   modelPicker: { target: ["ModelPicker"] },
 };
 

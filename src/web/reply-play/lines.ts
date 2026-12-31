@@ -29,8 +29,8 @@ const GAP_MAX = 1;
 
 interface Bit { node: Node; left: number; right: number; top: number; bottom: number }
 
-// A picture keeps its frame while retries replace or remove the image inside it.
-const isSkipped = (node: Node): boolean => node.parentNode instanceof SVGSVGElement || (node instanceof Element && node.matches(".t-icon-button, .t-button, [data-source-image] > *"));
+// A picture keeps its frame while retries replace or remove the image inside it. The parts of a formula overlap, so it counts as one picture.
+const isSkipped = (node: Node): boolean => node.parentNode instanceof SVGSVGElement || (node instanceof Element && node.matches(".t-icon-button, .t-button, [data-source-image] > *, [data-math] > *"));
 
 function bitsOf(block: HTMLElement): Bit[] {
   const box = block.getBoundingClientRect();
@@ -45,7 +45,7 @@ function bitsOf(block: HTMLElement): Bit[] {
       if (!/\S/.test(node.data)) continue;
       range.selectNodeContents(node);
       if (typeof range.getClientRects === "function") add(node, range.getClientRects());
-    } else if (node instanceof Element && node.matches("[data-source-image], img, hr, input, svg")) add(node, [node.getBoundingClientRect()]);
+    } else if (node instanceof Element && node.matches("[data-source-image], [data-math], img, hr, input, svg")) add(node, [node.getBoundingClientRect()]);
   }
   return bits;
 }

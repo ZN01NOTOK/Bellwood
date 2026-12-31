@@ -1,29 +1,39 @@
+import { mathBlockInLine } from "../../shared/math.ts";
 import { isChartLanguage } from "../charts/registry.ts";
 import { REPLY_PLAY } from "../limits.ts";
+import { maskMath } from "../streaming-markdown.ts";
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})\s*(\S*)/;
 
-/** Where the last block starts, and the fence that is still open in it. */
-function lastBlock(text: string): { start: number; fence: { mark: string; language: string } | null } {
+interface LastBlock { start: number; fence: { mark: string; language: string } | null; isMath: boolean }
+
+/** Where the last block starts, and the fence that is still open in it or the formula that may still go on. */
+function lastBlock(text: string): LastBlock {
   let start = 0;
   let at = 0;
-  let fence: { mark: string; language: string } | null = null;
+  let mathEnd = 0;
+  let fence: LastBlock["fence"] = null;
+  const mathAt = (line: number) => (fence === null && line >= mathEnd ? mathBlockInLine(text, line) : null);
   for (const [line] of text.matchAll(/[^\n]*\n/g)) {
-    const found = FENCE.exec(line);
+    const math = mathAt(at);
+    // Words after its closing mark would put it into their sentence.
+    if (math === "open" || math?.end === text.length) return { start: at, fence, isMath: true };
+    if (math) start = mathEnd = text.indexOf("\n", math.end) + 1;
+    const found = at < mathEnd ? null : FENCE.exec(line);
     if (fence === null && found) {
       fence = { mark: found[1]!, language: found[2]! };
       start = at;
     } else if (fence !== null && found && found[1]!.startsWith(fence.mark) && line.trim() === found[1]) {
       fence = null;
       start = at + line.length;
-    } else if (fence === null && line.trim() === "") start = at + line.length;
+    } else if (fence === null && at >= mathEnd && line.trim() === "") start = at + line.length;
     at += line.length;
   }
   if (fence === null) {
     const found = FENCE.exec(text.slice(at));
-    if (found) return { start: at, fence: { mark: found[1]!, language: found[2]! } };
+    if (found) return { start: at, fence: { mark: found[1]!, language: found[2]! }, isMath: false };
   }
-  return { start, fence };
+  return mathAt(at) ? { start: at, fence, isMath: true } : { start, fence, isMath: false };
 }
 
 /** The first mark in a paragraph that still waits for its other half, or -1. */
@@ -52,7 +62,8 @@ function openMark(text: string): number {
  * Words, marks, links, lines of code and small tables wait until they are whole.
  */
 export function settledLength(text: string): number {
-  const { start, fence } = lastBlock(text);
+  const { start, fence, isMath } = lastBlock(text);
+  if (isMath) return start;
   const tail = text.slice(start);
   const lineStart = text.lastIndexOf("\n") + 1;
   if (fence !== null) {
@@ -67,6 +78,10 @@ export function settledLength(text: string): number {
   let end = text.length;
   if (/^\s*(?:[-+*>#=|]+|\d+[.)]?)?\s*$/.test(text.slice(lineStart))) end = lineStart;
   end = start + text.slice(start, end).replace(/(?:[A-Za-z0-9_./:#?=&%@+\-*`~[\]!\\\ud800-\udfff]|\u200d|\ufe0f)+$/, "").length;
-  const open = openMark(text.slice(start, end));
-  return open < 0 ? end : start + open;
+  // A digit after its second dollar sign would make it an amount of money.
+  if (text[end - 1] === "$" && end === text.length) end--;
+  const { masked, open: math } = maskMath(text.slice(start, end));
+  const open = openMark(masked);
+  if (open >= 0) return start + open;
+  return math < 0 ? end : start + math;
 }

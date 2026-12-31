@@ -157,7 +157,7 @@ export function LogRows({ source, place = "main", end = null, answers, readerRef
   useLayoutEffect(() => player.onGrow(fit), [player, fit]);
   useGlide(log, { line: line && (liveKey ?? "next"), message: play.message, isPlaying: play.isBusy, news, rev: source.snapshotRev, wasAway: play.wasAway }, SETTLE);
 
-  const scroll = useScrollArea(log.logRef);
+  const scroll = useScrollArea(log.logRef, "chat");
   const { following, disengage, activity, scrollToBottom, loadOlder: load } = log;
   const first = messages[0]?.id;
   const partial = hasMore && first !== undefined && turns?.find((turn) => turn.firstOutputId != null && turn.firstOutputId < first && (turn.lastOutputId ?? 0) >= first);

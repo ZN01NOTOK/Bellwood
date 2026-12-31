@@ -284,7 +284,7 @@ it("keeps the place where a bounce ends, not how far it went", () => {
 });
 
 function Area() {
-  return <div ref={useScrollArea<HTMLDivElement>()} data-testid="view" />;
+  return <div ref={useScrollArea<HTMLDivElement>(undefined, "projects")} data-testid="view" />;
 }
 
 it("keeps the fade at both edges while content that scrolls a little bounces", () => {

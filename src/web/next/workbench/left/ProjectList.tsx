@@ -37,7 +37,7 @@ export function ProjectList({ sidebar, router, selected, togglePin, listFailed, 
 }) {
   const { groups, pinned, archived, sharedNames } = sidebar;
   const { ref, register, heading } = useProjectPins(groups);
-  const scroll = useScrollArea<HTMLDivElement>(undefined, "list");
+  const scroll = useScrollArea<HTMLDivElement>(undefined, "projects");
   const { cards, complete } = useAllWaiting();
   const waiting = useMemo(() => new Set(cards.map(({ device, pmId }) => `${device}/${pmId}`)), [cards]);
   const [expanded, setExpanded] = useState(() => new Map<string, boolean>());

@@ -65,16 +65,19 @@ describe("target look", () => {
     expect(styles(".t-steps")["border-left"]).toBe("1.5px solid var(--t-hairline)");
   });
 
-  it("keeps the draft and the bottom of the conversation clear without changing nested scroll edges", () => {
-    const area = styles("[data-scrolls]");
-    expect(area["mask-image"]).toContain("black var(--bottom-fade)");
-    expect(area["--bottom-fade"]).toBe("calc(var(--more-bottom, 0) * var(--t-scroll-fade))");
-    expect(styles('[data-area="chat"] [role="log"][data-scrolls]')["--bottom-fade"]).toBe("0px");
-    expect(styles(".t-box-body > textarea.t-input")["mask-image"]).toBe("none");
+  it("fades only the top of conversations and both ends of the project list", () => {
+    const top = "var(--more-top, 0) * var(--t-scroll-fade)";
+    const bottom = "var(--more-bottom, 0) * var(--t-scroll-fade)";
+    expect(styles('[data-scrolls="chat"]')["mask-image"]).toBe(`linear-gradient(transparent, black calc(${top}))`);
+    expect(styles('[data-scrolls="projects"]')["mask-image"]).toBe(`linear-gradient(transparent, black calc(${top}), black calc(100% - ${bottom}), transparent)`);
+    const all = [...blocks, ...blocks.flatMap((block) => block.blocks)];
+    const masked = all.filter(({ declarations }) => declarations.some(({ prop, value }) => /^(-webkit-)?mask(-image)?$/.test(prop) && value !== "none"));
+    // The name of a tab is cut there and does not scroll.
+    expect(masked.map(({ header }) => header)).toEqual(['[data-scrolls="chat"]', '[data-scrolls="projects"]', ".t-tab-name"]);
   });
 
   it("scrolls behind both top corners while keeping the last line above the box", () => {
-    const log = styles('[data-area="chat"] [role="log"][data-scrolls]');
+    const log = styles('[data-scrolls="chat"]');
     const radius = styles(".t-box")["border-radius"];
     expect(radius).toBe("var(--t-radius-message-box)");
     expect(styles(".t-box")["box-shadow"]).toContain("0 0 0 1px");

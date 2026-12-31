@@ -181,6 +181,7 @@ describe("a Worker", () => {
   it("keeps the reports after its messages were cleared", () => {
     show(worker(), stateOf({ lines: [stopped, reported, ended], messages: [], purgedAt: 50_000 }));
     expect(screen.getByText("Older messages were cleared")).toBeInTheDocument();
+    expect(screen.getByRole("log")).toHaveAttribute("data-scrolls", "chat");
     expect(screen.getByText("It stopped")).toBeInTheDocument();
     expect(screen.getByText("Fixed the retry")).toBeInTheDocument();
     expect(screen.getByText("Retries now wait.")).toBeInTheDocument();

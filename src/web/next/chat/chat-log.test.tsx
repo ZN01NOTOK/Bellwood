@@ -997,6 +997,7 @@ describe("a reply that is being written", () => {
       const view = render(<div data-look="new" data-area="chat"><QueryClientProvider client={new QueryClient()}><ChatLog device="" place={place} source={sourceOf(talk(1))} /></QueryClientProvider></div>);
       const { marginTop, minHeight } = getComputedStyle(log().firstElementChild!);
       const { display } = getComputedStyle(log());
+      expect(log()).toHaveAttribute("data-scrolls", "chat");
       view.unmount();
       return { marginTop, minHeight, display };
     };

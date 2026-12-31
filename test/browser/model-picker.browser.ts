@@ -130,16 +130,16 @@ for (const place of PLACES) {
     assert.ok(inside(line, list), "the model in use shows");
     assert.ok(list.height >= 8 * line.height && list.height < 10 * line.height, `about eight rows, not ${list.height}`);
     const area = choices(page).locator("[data-scrolls]");
-    const more = () => area.evaluate((element) => {
-      const { style, scrollTop } = element as unknown as { style: { getPropertyValue(name: string): string }; scrollTop: number };
-      return { top: Number(style.getPropertyValue("--more-top")), bottom: Number(style.getPropertyValue("--more-bottom")), scrollTop };
+    const at = await area.evaluate((element) => {
+      const { scrollTop, scrollHeight, clientHeight } = element as unknown as { scrollTop: number; scrollHeight: number; clientHeight: number };
+      const { maskImage } = (globalThis as unknown as { getComputedStyle(node: unknown): { maskImage: string } }).getComputedStyle(element);
+      return { above: scrollTop, below: scrollHeight - clientHeight - scrollTop, maskImage };
     });
-    const at = await more();
-    assert.ok(at.top > 0 && at.bottom > 0, "fades at both edges");
+    assert.ok(at.above > 0 && at.below > 0, "goes on past both edges");
+    assert.equal(at.maskImage, "none");
     await page.mouse.move(list.x + list.width / 2, list.y + list.height / 2);
     await page.mouse.wheel(0, -2000);
     await page.waitForFunction((element) => (element as unknown as { scrollTop: number }).scrollTop === 0, await area.elementHandle());
-    assert.equal((await more()).top, 0);
     assert.ok(inside(await boxOf(choices(page).getByRole("menuitemradio").first()), list));
     await choice(page, "Model 2").click();
     await focusOn(page, "Model: Model 2");

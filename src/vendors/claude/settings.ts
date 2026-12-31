@@ -4,6 +4,7 @@ import type { SessionCapabilities } from "../../shared/pm-capabilities.ts";
 import type { ReadonlyPolicy } from "../../shared/readonly-policy.ts";
 import { claudeCapabilityDenyRules, claudeCapabilitySettings, type ClaudeCapabilitySettings } from "./capabilities.ts";
 import { CLAUDE_READONLY_PERMISSION_MODE, claudeReadonlyPermissions, claudeReadonlySandbox, type ClaudeReadonlySandbox } from "./readonly-settings.ts";
+import spec from "./spec.ts";
 
 const HUB_ALLOW_RULE = `Bash(${HUB_COMMAND}:*)`;
 
@@ -38,6 +39,7 @@ export interface SessionSettingsInput {
   platform?: string;
   capabilities?: SessionCapabilities;
   autoCompactWindow?: number;
+  design?: true;
 }
 
 export interface SessionSettings extends ClaudeCapabilitySettings {
@@ -89,13 +91,15 @@ export function buildSessionSettings(input: SessionSettingsInput): SessionSettin
     settings.permissions.deny = [...(settings.permissions.deny ?? []), stateDirDenyRule(input.stateDir)];
     settings.autoMemoryEnabled = false;
     if (input.osSandboxed) sandbox.enabled = false;
+    if (input.design) settings.permissions.allow = [...hubAllow, ...spec.capabilities.design!.allow];
   }
   if (capDeny.length > 0) settings.permissions.deny = [...(settings.permissions.deny ?? []), ...capDeny];
   return { ...settings, ...capSettings };
 }
 
-export function sessionEnv(role: SessionRole): Readonly<Record<string, string>> {
-  return role === "worker" ? WORKER_ENV : {};
+export function sessionEnv(role: SessionRole, design?: true): Readonly<Record<string, string>> {
+  if (role !== "worker") return {};
+  return design ? { ...WORKER_ENV, ...spec.capabilities.design!.env } : WORKER_ENV;
 }
 
 // Verified on claude 2.1.314: without these layers the copy could Write, Edit, and write files via Bash.

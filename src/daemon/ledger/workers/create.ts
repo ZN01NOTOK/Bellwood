@@ -137,6 +137,7 @@ export type NewWorkerRows =
       effort: string | null;
       readonly: boolean;
       capabilities: WorkerCapabilities;
+      design?: boolean;
       workspace: "worktree" | "main";
       inherit: InheritedWorkspace | null;
       review: boolean;
@@ -218,6 +219,7 @@ export function insertWorkerRowsIn(w: WorkersCtx, p: Pending, n: NewWorkerRows):
     );
   }
   writeWorkerCapabilities(w.db, { table: "worker_capabilities", workerId: id }, capabilities);
+  if (n.kind === "task" && n.design) w.db.run("INSERT INTO worker_design_grants (worker_id) VALUES (?)", id);
   if (n.kind === "task" && n.workspace === "worktree" && n.inherit === null) {
     w.db.run(
       "UPDATE workers SET branch = ?, worktree_path = ? WHERE id = ?",

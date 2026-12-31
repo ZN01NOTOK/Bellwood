@@ -215,6 +215,7 @@ export interface LaunchContext {
   worker: WorkerRecord | null;
   workerRole?: SessionWorkerRole | null;
   workerCapabilities?: WorkerCapabilities;
+  design?: true;
   outerSandboxApproval?: SandboxApprovalRecord | null;
   vendor?: AgentVendor;
 }

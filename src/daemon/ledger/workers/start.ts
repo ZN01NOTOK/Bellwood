@@ -14,7 +14,7 @@ import type { HubCallContext } from "../../../shared/ledger.ts";
 import { TAKEOVER_PREDECESSORS_MAX } from "../../../shared/limits.ts";
 import { HUB_COMMAND } from "../../../shared/names.ts";
 import { reviewTakeoverWorkspaceNote } from "../../../shared/review.ts";
-import { vendorLabel, vendorSpec, type AgentVendor } from "../../../shared/vendors.ts";
+import { DESIGN_VENDORS, vendorLabel, vendorSpec, type AgentVendor } from "../../../shared/vendors.ts";
 import type { ResolvedWorkerRole } from "../../../shared/worker-roles.ts";
 import { SETUP_RECEIPT_NOTE, buildWorkerFirstMessage } from "../../prompt.ts";
 import { checkReadonlyWorkerSandbox } from "../../driver/kernel-readonly.ts";
@@ -60,6 +60,7 @@ import { requireSandboxRequest } from "./sandbox.ts";
 import { admitQueueHeadIn, enqueueWorkerIn, queueStartRefusal } from "./queue.ts";
 import { queueStateOf, queueStateText } from "./queue-state.ts";
 import { registerReviewIn } from "./review-start.ts";
+import { workerDesignConflict } from "../../../shared/worker-protection.ts";
 import { workerQueueConflict } from "../../../shared/worker-queue.ts";
 import type { PmCaller, WorkersCtx } from "./types.ts";
 
@@ -145,6 +146,12 @@ function resolveStartAgent(w: WorkersCtx, caller: PmCaller, args: StartArgs, bin
   } else if (bindTarget?.vendor !== null && bindTarget?.vendor !== undefined) {
     assertAgentVendor(bindTarget.vendor);
     checkTargetVendorUsable(w, vendor);
+  } else if (args.design && !DESIGN_VENDORS.includes(vendor)) {
+    vendor = DESIGN_VENDORS[0]!;
+    checkTargetVendorUsable(w, vendor);
+  }
+  if (args.design && !DESIGN_VENDORS.includes(vendor)) {
+    throw fail("invalid", `${vendorLabel(vendor)} 不能发布设计。去掉 --vendor，或改用 ${DESIGN_VENDORS.join("、")}`);
   }
   const reuseStepModel = bindTarget !== undefined && args.vendor === undefined;
   const givenModel = typeof args.model === "string" ? args.model.trim() || null : reuseStepModel ? bindTarget.model : null;
@@ -384,7 +391,8 @@ function firstMessageOf(
   const { brief, role } = start;
   const baseRecord = toWorkerRecord(start.worker);
   const workerRecord = role === null ? baseRecord : { ...baseRecord, roleName: role.name };
-  if (bindTarget === undefined) return buildWorkerFirstMessage({ project: start.card, worker: workerRecord, task: brief.task });
+  const design = start.args.design ? vendorSpec(start.agent.vendor).capabilities.design : undefined;
+  if (bindTarget === undefined) return buildWorkerFirstMessage({ project: start.card, worker: workerRecord, task: brief.task, design });
   return bindTarget.buildFirstMessage(start.session.id, {
     inheritedFromWorkerId: start.space.effectiveInherit?.fromWorkerId ?? null,
     worker: workerRecord,
@@ -411,8 +419,8 @@ function dispatchIn(
     const error = checkWorkerGroup(args.group, args.node !== undefined || args.graphId !== undefined);
     if (error !== null) throw fail("invalid", error);
   }
-  const queueError = workerQueueConflict({ ...args });
-  if (queueError !== null) throw fail("invalid", queueError);
+  const conflict = workerQueueConflict({ ...args }) ?? workerDesignConflict({ ...args });
+  if (conflict !== null) throw fail("invalid", conflict);
   const project = w.projects.activeProjectOf(caller.pmId);
   if (project === null) throw fail("invalid", `你还没有项目，没法派 Worker：先用 ${HUB_COMMAND} project create --folder <主文件夹> 建一个`);
   const scope = context.dispatchScope;
@@ -484,6 +492,7 @@ function dispatchIn(
       ...agent.setting.overrides,
       readonly: agent.readonly,
       capabilities: agent.capabilities,
+      design: args.design,
       workspace: space.workspace,
       inherit: space.effectiveInherit,
       review: space.reviewPlan !== null,
@@ -535,6 +544,7 @@ function dispatchIn(
   if (bindTarget && freshWorktree(space) && context.workspace?.kind === "ok" && context.workspace.hasUncommittedChanges === null) {
     receipt += "未检查主文件夹的未提交改动，新 worktree 只包含已提交的内容。";
   }
+  if (args.design) receipt += "\n已允许它发布设计。汇报里的网址原样转给用户，没有网址就转告原因，用户没要求就不要重派。";
   if (args.search) receipt += "\n已授予本项目历史检索权限，收工、换代、归档或服务重启后失效。";
   if (queue !== null) receipt += `\n${queueStateText(queue, worker.id)}`;
   const finalText = roleReminder === null ? receipt : `${receipt}\n${roleReminder}`;

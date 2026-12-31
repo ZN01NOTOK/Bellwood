@@ -4,7 +4,7 @@ import { DEFAULT_HANDOVER_MAX_SINGLE_MESSAGE_BYTES, HANDOVER_TOKEN_THRESHOLD, MA
 
 export type { AgentVendor } from "../vendors/registry.ts";
 export { HANDOVER_SETTING_VENDOR } from "../vendors/registry.ts";
-export type { FailureKind, FetchedQuotaSpec, VendorSpec, VendorStatusScopeSpec } from "../vendors/types.ts";
+export type { FailureKind, FetchedQuotaSpec, VendorDesignSpec, VendorSpec, VendorStatusScopeSpec } from "../vendors/types.ts";
 
 type IdsOf<L extends readonly unknown[]> = { readonly [K in keyof L]: L[K] extends { id: infer Id } ? Id : never };
 
@@ -20,6 +20,9 @@ export function vendorSpec(vendor: AgentVendor): VendorSpec<AgentVendor>;
 export function vendorSpec(vendor: AgentVendor): VendorSpec<AgentVendor> {
   return SPECS[vendor];
 }
+
+/** Vendors that can publish a design, in registry order. */
+export const DESIGN_VENDORS: readonly AgentVendor[] = AGENT_VENDORS.filter((vendor) => SPECS[vendor].capabilities.design !== undefined);
 
 export const QUOTA_WINDOWS = {
   five_hour: { durationMins: 300, short: "5h" },

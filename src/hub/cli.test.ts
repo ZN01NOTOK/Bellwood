@@ -277,6 +277,16 @@ describe("hub cli", () => {
       expect(ledger.calls).toEqual([]);
     });
 
+    it("worker start --design sends the grant and refuses Workers that cannot use it before any request", async () => {
+      expect((await hub(["worker", "start", "--title", "x", "--design", "--stdin"], { stdin: stdinOf("t") })).code).toBe(0);
+      expect(ledger.calls.splice(0).map((c) => c.args)).toEqual([{ title: "x", design: true, task: "t" }]);
+      for (const extra of [["--readonly"], ["--node", "draw"], ["--no-outer-sandbox"], ["--review-branch", "main", "--expect-commit", "a".repeat(40)]]) {
+        const r = await hub(["worker", "start", "--title", "x", "--design", ...extra, "--stdin"], { stdin: stdinOf("t") });
+        expect(r.code, extra[0]).toBe(HUB_EXIT.usage);
+      }
+      expect(ledger.calls).toEqual([]);
+    });
+
     it("worker start --effort sends the level; any level from the vendor list is accepted", async () => {
       for (const level of ALL_EFFORTS) {
         expect((await hub(["worker", "start", "--title", "修 X", "--effort", level, "--stdin"], { stdin: stdinOf("任务") })).code).toBe(0);

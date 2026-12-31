@@ -223,6 +223,7 @@ export interface HubArgsMap {
     effort?: string | null;
     maxTimeMs?: number;
     readonly?: boolean;
+    design?: true;
     caps?: WorkerCapabilityMode;
     allow?: string[];
     noWorktree?: boolean;

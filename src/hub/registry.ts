@@ -39,7 +39,7 @@ import { HUB_COMMAND } from "../shared/names.ts";
 import { CAPABILITY_KINDS } from "../shared/pm-capabilities.ts";
 import { formatDurationShort } from "../shared/schedule.ts";
 import { SEARCH_FLAGS } from "../shared/search-input.ts";
-import { AGENT_VENDORS, ALL_EFFORTS } from "../shared/vendors.ts";
+import { AGENT_VENDORS, ALL_EFFORTS, DESIGN_VENDORS } from "../shared/vendors.ts";
 import { DISPATCH_CLI_ENTRIES } from "./registry-dispatch.ts";
 import { TERMINAL_CLI_ENTRIES } from "./terminal.ts";
 
@@ -318,17 +318,19 @@ EOF
     group: "worker",
     action: "start",
     cli: "worker start",
-    summary: "Assign work, grant history search, queue, limit time or review a version",
+    summary: "Assign work, publish a design, grant history search, queue, limit time or review a version",
     usage: `Give the brief on stdin. Start a group, then use its ID for later work.
   ${hub} worker start --title "Draft instructions" --new-group "Drafts" --stdin
   ${hub} worker start --title "Try instructions" --group-id 54 --readonly --caps none --stdin
   ${hub} worker start --title "Check export" --group-id 54 --queue exports --stdin
+  ${hub} worker start --title "Settings mockup" --group-id 54 --design --stdin
 Review a specific version by replacing the branch and full commit ID below.
-  ${hub} worker start --title <title> [--search] [--queue <queue>] [--group <label>] [--role <role>] [--vendor ${AGENT_VENDORS.join("|")}] [--model <model>] [--effort ${ALL_EFFORTS.join("|")}] [--clear-effort] [--max-time <duration>] [--readonly] [--caps inherit|none|custom [--allow <key>...]] [--no-outer-sandbox] [--no-worktree] --stdin
+  ${hub} worker start --title <title> [--search] [--queue <queue>] [--group <label>] [--role <role>] [--vendor ${AGENT_VENDORS.join("|")}] [--model <model>] [--effort ${ALL_EFFORTS.join("|")}] [--clear-effort] [--max-time <duration>] [--readonly] [--design] [--caps inherit|none|custom [--allow <key>...]] [--no-outer-sandbox] [--no-worktree] --stdin
   ${hub} worker start --title <title> --review-branch <branch> --expect-commit <full-commit> [--review-local | --review-remote <remote> [--review-pr <URL>]] --stdin
   Use --new-group <name> [--include <ended-id>...] or --group-id <id>. Repeat --include per Worker. Groups share neither conversations, folders nor permissions. --group is a separate label only. Choose one grouping method.
   --role pins a role revision. --clear-effort drops inherited effort and excludes --effort. --max-time defaults to ${formatDurationShort(DEFAULT_WORKER_MAX_TIME_MS)} from start, survives restart and alerts you without interrupting the Worker.
   --caps inherit follows project settings. none removes external tools. custom takes repeated --allow skill:<name>, mcp:<name> or connector:<vendor>:<id>. Disabled tools stay disabled. Check ${hub} caps. File, terminal and hub access remain subject to sandbox rules.
+  --design lets this one Worker publish a visual design as a web page only the signed-in account can open. Use it when the user wants a mockup, screen flow, landing page or poster to look at. Available with ${DESIGN_VENDORS.join(", ")}, chosen for you if --vendor is omitted. Give the user the link from the report unchanged. If there is none, tell them why and don't send another Worker unless they ask. For changes, use worker send to keep the same link. No --readonly, independent review, step binding or --no-outer-sandbox.
   --no-outer-sandbox requires explicitly mounted Computer Use and user approval in the workbench before launch. Wait for approval for each app too. If refused, change approach or report back.
   With a task group, independent review or queue, use --request-id <id> (letters, digits, dot, underscore or hyphen) for retries. Repeat identical input after a timeout. A pre-start reminder means nobody started. To proceed repeat the exact arguments and stdin with the supplied --request-id and --confirm-start once each.
   --queue takes 1–${WORKER_QUEUE_NAME_MAX_CHARS} lowercase letters, digits or hyphens. Within this project each starts after the previous Worker ends, including cancellation or failure. A report alone won't advance the queue. No workspace, setup, assignment or timer until then. Cancel with worker end. Keep the outer sandbox. A queue does not lock folders or devices. Wait to assign if the next job depends on the result.
@@ -338,7 +340,7 @@ ${hub} worker start --title "Check heading size" --new-group "Settings typograph
 Use ${hub} search to trace the original heading size decision and any later changes. Quote the wording and message IDs. Flag anything uncertain.
 EOF
   Independent review checks out the exact version read-only and skips setup. Defaults to local with no remote or to the unique remote. Otherwise select explicitly. A PR requires --review-remote. Keep the worktree and outer sandbox. No queue or step binding. Check worker show and --report [N]. Only verified results apply to that commit. Review changed versions again.`,
-    allowedFlags: ["search", "queue", "review-branch", "expect-commit", "review-local", "review-remote", "review-pr", "title", "group", "new-group", "group-id", "include", "request-id", "confirm-start", "role", "vendor", "model", "effort", "clear-effort", "max-time", "readonly", "caps", "allow", "no-outer-sandbox", "no-worktree", "node", "graph", "stdin"],
+    allowedFlags: ["search", "queue", "review-branch", "expect-commit", "review-local", "review-remote", "review-pr", "title", "group", "new-group", "group-id", "include", "request-id", "confirm-start", "role", "vendor", "model", "effort", "clear-effort", "max-time", "readonly", "design", "caps", "allow", "no-outer-sandbox", "no-worktree", "node", "graph", "stdin"],
     minPositionals: 0,
     maxPositionals: 0,
   }),

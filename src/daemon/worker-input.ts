@@ -31,6 +31,7 @@ export const workerSchemas = {
       effort: { type: ["string", "null"], minLength: 1, maxLength: MAX_MODEL_CHARS },
       maxTimeMs: { type: "integer" },
       readonly: { type: "boolean" },
+      design: { const: true },
       caps: { type: "string", enum: [...WORKER_CAPABILITY_MODES] },
       allow: { type: "array", items: { type: "string", minLength: 1 } },
       noOuterSandbox: { type: "boolean" },

@@ -28,6 +28,14 @@ export type StartProtection = {
   takeover?: z.infer<typeof takeover>;
   slot?: string;
 };
+
+/** Null when the worker.start body asks for no design grant or a valid one; otherwise the reason to refuse it. */
+export function workerDesignConflict(body: Record<string, unknown>): string | null {
+  if (body.design !== true) return null;
+  const clash = ["readonly", "review", "node", "graphId", "noOuterSandbox"].some(key => body[key] !== undefined && body[key] !== false);
+  return clash ? "--design 只用于可写、保留外层沙箱的独立 Worker，不能与 --readonly、独立审查、--node、--graph 或 --no-outer-sandbox 同用" : null;
+}
+
 export type EndProtection = { keepWorktree?: true; requestId?: string };
 export type Protection = "review" | "takeover" | "resourceClaims" | "workerSearch";
 

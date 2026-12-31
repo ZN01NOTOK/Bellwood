@@ -79,6 +79,17 @@ interface VendorCapabilities {
   // macOS sandboxes cannot nest, so the vendor's own sandbox is disabled inside the OS sandbox.
   ownSandboxOffArgs?: readonly string[];
   builtInSandbox?: VendorBuiltInSandboxSpec;
+  design?: VendorDesignSpec;
+}
+
+/** Publishing a design to a private page. Only Workers started with --design get the env and allow rules. */
+export interface VendorDesignSpec {
+  readonly name: string;
+  readonly env: Readonly<Record<string, string>>;
+  readonly allow: readonly string[];
+  // Chinese prompt text: which of the vendor's own tools to use, and the usual reasons they are missing.
+  readonly how: string;
+  readonly missing: string;
 }
 
 export type ChecklistSource = "todo_tool" | "plan_update" | "extension";

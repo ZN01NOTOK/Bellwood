@@ -318,7 +318,7 @@ it("covers every default PM command once and resolves each English help page off
 
 it("parses the displayed scenarios and rejects combining report counts", () => {
   const examples = HUB_USAGE.split("\n").filter(line => /^  hub (?:worker start --title "|search (?:"|--at 11|--scope user --after 11)|trigger (?:add --name "|test --event report))/.test(line));
-  expect(examples).toHaveLength(11);
+  expect(examples).toHaveLength(12);
   for (const line of examples) {
     const args = [...line.matchAll(/"([^"]*)"|(\S+)/g)].slice(1).map(m => m[1] ?? m[2]!);
     const parsed = parseCommand(args, {}, "/work/demo");

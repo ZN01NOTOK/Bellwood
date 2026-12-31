@@ -70,6 +70,7 @@ export type Options = {
   "max-time"?: string;
   resume?: string;
   readonly?: boolean;
+  design?: boolean;
   search?: boolean;
   caps?: string;
   allow?: string[];
@@ -177,6 +178,7 @@ export const HUB_ARG_OPTIONS = {
   "max-time": { type: "string" },
   resume: { type: "string" },
   readonly: { type: "boolean" },
+  design: { type: "boolean" },
   search: { type: "boolean" },
   caps: { type: "string" },
   allow: { type: "string", multiple: true },

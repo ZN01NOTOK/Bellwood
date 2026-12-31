@@ -78,6 +78,23 @@ describe("WorkStatusIcon", () => {
     if (state === "waiting" || state === "needsYou") expect(mark.querySelectorAll("circle")).toHaveLength(3);
   });
 
+  it("gives all desktop work that is over the same disc and line, and only changes the symbol", () => {
+    const draw = (state: "done" | "cancelled" | "skipped") => {
+      const mark = render(<StateMark state={state} />).container.querySelector("svg")!;
+      const symbol = mark.querySelector("path")!;
+      const d = symbol.getAttribute("d");
+      symbol.removeAttribute("d");
+      return { d, rest: mark.innerHTML };
+    };
+    const done = draw("done");
+    const cancelled = draw("cancelled");
+    expect(done.d).toBe("m5 8.3 2.1 2.1L11.1 6");
+    expect(done.rest).toContain('r="7"');
+    expect(cancelled.rest).toBe(done.rest);
+    expect(cancelled.d).not.toBe(done.d);
+    expect(draw("skipped")).toEqual(cancelled);
+  });
+
   it("uses the running glyph as the busy spinner at the default 16px size", () => {
     const busy = render(<BusyIcon />).container.querySelector("svg")!;
     expect(busy).toHaveClass("loading-ring", "size-4");

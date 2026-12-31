@@ -423,7 +423,7 @@ textarea.t-input[data-full] { padding: 0.25rem 1.25rem; min-height: 0; max-heigh
 .t-mark[data-mark="needsYou"] { color: var(--t-needs-you); }
 .t-mark[data-mark="waiting"] { color: var(--t-soft); }
 .t-mark[data-mark="notDone"] { color: var(--t-edge); }
-.t-mark-check { stroke: var(--t-base); }
+.t-mark-symbol { stroke: var(--t-base); }
 .t-mark-dot:nth-child(2) { transform: translate(7.4px, 7.4px); animation-delay: -800ms; }
 .t-mark-dot:nth-child(3) { transform: translate(0, 7.4px); animation-delay: -1600ms; }
 .t-loader { display: block; flex: none; width: 1rem; height: 1rem; }

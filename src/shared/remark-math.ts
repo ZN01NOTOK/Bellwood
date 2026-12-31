@@ -5,7 +5,8 @@ import type { MathPlace, MathSpan } from "./math.ts";
 /** Holds the MathPlace of a formula. */
 export const MATH_ATTR = "data-math";
 export const MATH_TEX_ATTR = "data-tex";
-const OPEN = "mathOpen";
+/** Holds on the root where a standalone formula starts that has not ended yet. */
+export const MATH_OPEN = "mathOpen";
 
 type Code = number | null;
 type State = (code: Code) => State | undefined;
@@ -132,7 +133,7 @@ export function remarkMath(this: unknown): void {
     open = -1;
     try {
       const tree = parse(source, file);
-      if (open >= 0) tree.data = { ...tree.data, [OPEN]: open };
+      if (open >= 0) tree.data = { ...tree.data, [MATH_OPEN]: open };
       return tree;
     } finally {
       source = "";
@@ -150,27 +151,3 @@ export function remarkMath(this: unknown): void {
 }
 
 export const mathParser = markdownParser().use(remarkMath);
-
-export interface Formula { start: number; end: number; raw: string; tex: string; place: MathPlace }
-
-const MAY_HOLD_MATH = /\$|\\(?:[([]|$)/;
-
-/**
- * The formulas of a Markdown text, and where the line starts with a standalone one that has not ended yet, or -1.
- * Only the parser knows what is code, a quote or a list, so nothing else looks for formulas.
- */
-export function readMath(text: string): { formulas: Formula[]; open: number } {
-  const formulas: Formula[] = [];
-  if (!MAY_HOLD_MATH.test(text)) return { formulas, open: -1 };
-  const tree = mathParser.parse(text) as Node;
-  const visit = ({ type, value = "", data, position, children = [] }: Node) => {
-    if (type === "math") {
-      const { [MATH_ATTR]: place, [MATH_TEX_ATTR]: tex } = (data as { hProperties: { [MATH_ATTR]: MathPlace; [MATH_TEX_ATTR]: string } }).hProperties;
-      formulas.push({ start: position!.start.offset, end: position!.end.offset, raw: value, tex, place });
-    }
-    children.forEach(visit);
-  };
-  visit(tree);
-  const open = (tree.data as { [OPEN]?: number } | undefined)?.[OPEN];
-  return { formulas, open: open === undefined ? -1 : text.lastIndexOf("\n", open - 1) + 1 };
-}

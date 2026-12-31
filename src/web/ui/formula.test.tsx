@@ -157,6 +157,30 @@ describe("a reply that is being written", () => {
     expect(settledLength("得 $x^{2}$")).toBe(9);
   });
 
+  it.each<[string, string]>([
+    ["a list, closed deeper than it opened", "- a\n\n  ```sh\n  x\n    ```\n"],
+    ["a list, closed less deep than it opened", "1. a\n\n      ~~~sh\n   x\n   ~~~\n"],
+    ["a numbered list, far in", "10. a\n\n    ```sh\n    $$\n\n    x\n       ```\n"],
+    ["the line of its bullet", "- ```sh\n  $$\n  ```\n"],
+    ["a quote, closed deeper than it opened", "> ```sh\n> $$\n>    ```\n"],
+    ["a quote that ended first", "> ```sh\n> $$\n"],
+    ["a list that the next block of code ended", "- a\n  ```sh\n```\nx\n\n$$\n\ny\n```\n"],
+  ])("knows in every frame where code ends in %s", (_, code) => {
+    const text = `${code}\n前文。\n\n$$\ny\n+ z\n$$\n\n后文 `;
+    const formula = text.lastIndexOf("$$\ny");
+    const grown = createSettledLength();
+    for (let i = 1; i <= text.length; i++) {
+      const part = text.slice(0, i);
+      const desktop = part.slice(0, grown(part));
+      expect(desktop.length, part).toBe(settledLength(part));
+      const held = i > formula && i < text.indexOf("$$", formula + 2) + 2;
+      if (held) expect([desktop, phoneText(part)], part).toEqual([text.slice(0, formula), text.slice(0, formula)]);
+      else expect(phoneText(part).startsWith(part), part).toBe(true);
+    }
+    expect([text.slice(0, grown(text)), phoneText(text)]).toEqual([text, text]);
+    expect(splitMarkdownBlocks(text).frozen.join("")).toBe(text.slice(0, -3));
+  });
+
   it("keeps a formula with an empty line in one block", () => {
     expect(splitMarkdownBlocks("a\n\n\\[\nx\n\ny\n\\]\n\nb").frozen).toEqual(["a\n\n", "\\[\nx\n\ny\n\\]\n\n"]);
   });

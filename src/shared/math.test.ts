@@ -3,7 +3,8 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { describe, expect, it } from "vitest";
 import { MATH_MAX_CHARS } from "./limits.ts";
-import { MATH_ATTR, MATH_TEX_ATTR, readMath, remarkMath } from "./remark-math.ts";
+import { readMarkdown } from "./read-markdown.ts";
+import { MATH_ATTR, MATH_TEX_ATTR, remarkMath } from "./remark-math.ts";
 
 interface Node { type: string; value?: string; data?: { hProperties?: Record<string, string> }; children?: Node[]; position?: { start: { offset: number }; end: { offset: number } } }
 
@@ -92,8 +93,8 @@ describe("formulas in Markdown", () => {
 });
 
 describe("reading the formulas of a text", () => {
-  it.each(FORMULAS)("reads %j as Markdown does", (text, expected) => expect(readMath(text).formulas.map(({ place, tex }) => [place, tex])).toEqual(expected));
-  it.each(PLAIN)("finds none in %j", (text) => expect(readMath(text).formulas).toEqual([]));
+  it.each(FORMULAS)("reads %j as Markdown does", (text, expected) => expect(readMarkdown(text).formulas.map(({ place, tex }) => [place, tex])).toEqual(expected));
+  it.each(PLAIN)("finds none in %j", (text) => expect(readMarkdown(text).formulas).toEqual([]));
 
   it.each<[string, string[]]>([
     ["Budget $5, solve \\(x^2\\).", ["x^2"]],
@@ -101,10 +102,17 @@ describe("reading the formulas of a text", () => {
     ["没写完的 $$ 后面有 \\(x\\) 和 $y$", ["x", "y"]],
     ["没写完的 \\( 后面有 $y$ 和 \\[z\\]", ["y", "z"]],
     ["> ```\n> $x$\n> ```\n\n`$y$` $z$", ["z"]],
-  ])("finds the formulas after what is none in %j", (text, expected) => expect(readMath(text).formulas.map(({ tex }) => tex)).toEqual(expected));
+  ])("finds the formulas after what is none in %j", (text, expected) => expect(readMarkdown(text).formulas.map(({ tex }) => tex)).toEqual(expected));
+
+  it("counts a byte order mark, which the parser drops", () => {
+    const text = "\ufeff见 $x$";
+    const [formula] = readMarkdown(text).formulas;
+    expect(text.slice(formula!.start, formula!.end)).toBe("$x$");
+    expect(readMarkdown("\ufeffa\n$$").open).toBe(3);
+  });
 
   it.each([
     ["得：\n\n$$\nx\n\ny", 4], ["得：\n\\[ x", 3], ["见\n\n> 1. $$\n> x", 3], ["a\n$", 2], ["a\n\\", 2],
     ["得 \\(x + ", -1], ["见 $x^", -1], ["见 $$x", -1], ["> ```\n> $$\n> ```\n\n后文", -1], ["```\n$$\n", -1], ["    $$\n", -1], ["$$\nx\n$$", -1],
-  ])("tells where a standalone formula of %j still waits for its end", (text, open) => expect(readMath(text).open).toBe(open));
+  ])("tells where a standalone formula of %j still waits for its end", (text, open) => expect(readMarkdown(text).open).toBe(open));
 });

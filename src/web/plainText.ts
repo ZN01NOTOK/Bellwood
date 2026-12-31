@@ -1,5 +1,5 @@
-import { readMath } from "../shared/remark-math.ts";
-import type { Formula } from "../shared/remark-math.ts";
+import { formulasIn } from "../shared/read-markdown.ts";
+import type { Formula } from "../shared/read-markdown.ts";
 
 /** Text whose formulas are known. A string in here is no formula, whatever it looks like. */
 export type Words = readonly (string | Formula)[];
@@ -10,7 +10,7 @@ export const textOf = (words: Words): string => words.map((part) => (typeof part
 export function wordsOf(text: string): Words {
   const words: (string | Formula)[] = [];
   let at = 0;
-  for (const formula of readMath(text).formulas) {
+  for (const formula of formulasIn(text)) {
     words.push(text.slice(at, formula.start), formula);
     at = formula.end;
   }

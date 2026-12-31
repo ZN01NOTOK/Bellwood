@@ -30,7 +30,7 @@ const QUESTION = "`$x$` 用哪个，$L_1$ 还是 \\(L_2\\)？";
 const ANSWERS = ["$L_1$ 范数", "\\(L_2\\) 范数", "预算 $5"];
 const PRICE = "Budget $5 per user";
 const AFTER_QUOTE = "引用后的文字照常显示";
-const LIVE = `> \`\`\`sh\n> $$\n> \`\`\`\n\n${AFTER_QUOTE}。${PRICE}/month 起。\n\n\`\`\`sh\nmake\n\`\`\`\n$$\nx = \\frac{1}{2}\n+ y\n$$\n\n所以 $z^2$ 成立，后面还有一句话。`;
+const LIVE = `> \`\`\`sh\n> $$\n> \`\`\`\n\n${AFTER_QUOTE}。${PRICE}/month 起。\n\n- 步骤\n\n  \`\`\`sh\n  make\n    \`\`\`\n\n$$\nx = \\frac{1}{2}\n+ y\n$$\n\n所以 $z^2$ 成立，后面还有一句话。`;
 
 interface PageGlobals {
   document: { documentElement: { scrollWidth: number; clientWidth: number }; querySelectorAll(selector: string): Iterable<{ textContent: string | null }> };

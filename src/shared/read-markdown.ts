@@ -6,10 +6,10 @@ export interface Formula { start: number; end: number; raw: string; tex: string;
 /** A fenced block of code from the start of its first line. It ends at Infinity while its closing fence may still come. */
 interface Fence { start: number; end: number; language: string }
 
-interface MarkdownRead {
+export interface MarkdownRead {
   formulas: Formula[];
   fences: Fence[];
-  /** Where the line starts with a standalone formula that has not ended yet, or -1. */
+  /** Where a standalone formula starts that has not ended yet, or -1. */
   open: number;
   /** Where the first formula starts that the next characters may still end or change, or Infinity. A standalone formula that has not ended is `open` instead. */
   wait: number;
@@ -55,10 +55,10 @@ export function readMarkdown(source: string): MarkdownRead {
   visit(tree);
   read.wait = (tree.data?.[MATH_WAIT] ?? Infinity) + shift;
   const open = tree.data?.[MATH_OPEN];
-  if (open !== undefined) read.open = lineStart(open + shift);
+  if (open !== undefined) read.open = open + shift;
   const last = read.formulas.at(-1);
   // Words after its closing mark would put a standalone formula into their sentence.
-  if (last?.place === "block" && last.end === source.length) read.wait = Math.min(read.wait, lineStart(last.start));
+  if (last?.place === "block" && last.end === source.length) read.wait = Math.min(read.wait, last.start);
   return read;
 }
 

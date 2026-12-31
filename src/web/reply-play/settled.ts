@@ -1,7 +1,7 @@
 import { readMarkdown } from "../../shared/read-markdown.ts";
 import { isChartLanguage } from "../charts/registry.ts";
 import { REPLY_PLAY } from "../limits.ts";
-import { heldFrom, maskFormulas, splitMarkdownBlocks, sureLength } from "../streaming-markdown.ts";
+import { cutAt, heldFrom, maskFormulas, splitMarkdownBlocks } from "../streaming-markdown.ts";
 
 /** The first mark in a paragraph that still waits for its other half, or -1. */
 function openMark(text: string): number {
@@ -30,7 +30,7 @@ function openMark(text: string): number {
  */
 export function settledLength(text: string): number {
   const read = readMarkdown(text);
-  return sureLength(text.slice(0, settledEnd(text, read)), read.formulas.filter(({ end }) => end <= read.wait));
+  return cutAt(text, read, settledEnd(text, read));
 }
 
 function settledEnd(text: string, { formulas: all, fences, open: openFormula, wait }: ReturnType<typeof readMarkdown>): number {
@@ -40,9 +40,7 @@ function settledEnd(text: string, { formulas: all, fences, open: openFormula, wa
     const lines = text.slice(fence.start).split("\n").length - 1;
     return isChartLanguage(fence.language) || lines < 2 ? fence.start : lineStart;
   }
-  const held = heldFrom(text, openFormula);
-  if (held < text.length) return held;
-  text = text.slice(0, wait);
+  text = text.slice(0, Math.min(wait, heldFrom(text, openFormula)));
   lineStart = text.lastIndexOf("\n") + 1;
   const formulas = all.filter(({ end }) => end <= text.length);
   // The last block starts after a block of code or an empty line.

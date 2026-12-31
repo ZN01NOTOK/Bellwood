@@ -78,18 +78,10 @@ export function createStreamPacer(options: StreamPacerOptions): StreamPacer {
   function aroundFormulas(end: number, time: number): number {
     const ahead = options.formulasAhead?.(target, visible.length);
     if (!ahead) return end;
-    let next = ahead.formulas.find((formula) => formula.start < end && end < formula.end)?.end ?? end;
-    if (next > ahead.wait && visible.length <= ahead.wait) {
-      heldSince ??= time;
-      // Nothing waits behind a formula that ends the text, so it stays away until the next characters settle it.
-      if (!isTired(time) || ahead.sureEnd(target.length) < target.length) next = ahead.wait;
-    }
-    // A cut must not turn plain text into a formula.
-    while (next < target.length && ahead.sureEnd(next) < next) next = advanceGraphemes(target, next, 1);
-    const sure = ahead.sureEnd(next);
-    if (sure === next) return next;
-    heldSince ??= time;
-    return Math.max(visible.length, sure);
+    const isWaiting = visible.length <= ahead.wait && !isTired(time);
+    const stop = ahead.stopAt(end, isWaiting ? Math.min(ahead.wait, target.length) : target.length);
+    if (stop < end) heldSince ??= time;
+    return Math.max(visible.length, stop);
   }
   function tick(time: number) {
     frame = undefined;

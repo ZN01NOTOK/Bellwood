@@ -159,6 +159,32 @@ describe("text that is cut while it is being written", () => {
     }
   });
 
+  const FORMULAS = ["$$a$$", "\\[a\\]", "$b$", "\\(b\\)", "$$\na\n$$"];
+  it.each(FORMULAS.flatMap((first) => FORMULAS.map((second) => [first, second])))("stops outside of both formulas in %j next to %j", (first, second) => {
+    for (const lead of ["", "- ", "> ", "设 "]) for (const between of ["", " ", "，", " 和 ", "\n", "\n\n"]) for (const after of ["", " 后文"]) {
+      const text = `${lead}${first}${between}${second}${after}\n`;
+      const final = formulasIn(text);
+      const drawnLast = drawnIn(text);
+      for (const [charsPerS, lump] of [[300, 2], [1, 1_000]] as const) for (const { text: part } of phoneFrames(text, charsPerS, { lump })) {
+        const cut = final.find(({ start, end }) => start < part.length && part.length < end);
+        // One in several lines of a sentence shows its source until it ends.
+        if (!cut?.raw.includes("\n") || cut.place === "block") expect(cut, JSON.stringify([text, part])).toBeUndefined();
+        const drawn = drawnIn(onPhone(part));
+        expect(drawn, JSON.stringify([text, part])).toEqual(drawnLast.slice(0, drawn.length));
+      }
+    }
+  });
+
+  it("holds back only the last formula while the next characters are missing, also without KaTeX", () => {
+    math.isReady = false;
+    let time = 0;
+    let next: ((at: number) => void) | undefined;
+    const pacer = createStreamPacer({ now: () => time, isHidden: () => false, reducedMotion: () => false, formulasAhead: createFormulaLookout(), requestFrame: (fn) => { next = fn; return 1; }, cancelFrame: () => { next = undefined; }, onUpdate: () => {} });
+    pacer.setTarget("先看 $a$ 再看很长的一段后文，最后是 $b$");
+    for (; next && time < 3_000; time += FRAME_MS) { const run = next; next = undefined; run(time); }
+    expect(pacer.currentText()).toBe("先看 $a$ 再看很长的一段后文，最后是 ");
+  });
+
   it("asks for no more frames once only the next characters can tell what a sign closes", () => {
     let frames = 0;
     let time = 0;

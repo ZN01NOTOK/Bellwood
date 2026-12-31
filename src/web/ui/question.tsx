@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import { ANSWERED_NOTICE_MS } from "../limits.ts";
+import type { Words } from "../plainText.ts";
 import { MathText } from "./formula.tsx";
 import { useDismissGuard, usePressGuard } from "../use-press-guard.ts";
 import { useTakeFocus } from "../use-take-focus.ts";
@@ -20,7 +21,8 @@ interface FailureProps {
 export interface QuestionProps extends FailureProps {
   /** A new id is a new question, even with the same answers, and starts its own half second without presses. */
   id: string;
-  text: string;
+  /** A string may hold formulas. Words have been read already. */
+  text: string | Words;
   /** What stands under the question in a card: the rest of its words, its pictures and its files. */
   details?: ReactNode;
   answers: readonly string[];

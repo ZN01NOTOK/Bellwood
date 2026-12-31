@@ -26,14 +26,17 @@ const PLAIN = [
   "```bash\nexport A=$B; echo \"$$\" \\[ -f x \\]\n```",
 ].join("\n\n");
 const FORMULAS = 14;
-const QUESTION = "损失函数用哪个，$L_1$ 还是 \\(L_2\\)？";
+const QUESTION = "`$x$` 用哪个，$L_1$ 还是 \\(L_2\\)？";
 const ANSWERS = ["$L_1$ 范数", "\\(L_2\\) 范数", "预算 $5"];
-const BLOCK = "推导如下：\n\n```sh\nmake\n```\n$$\nx = \\frac{1}{2}\n\n+ y\n$$\n\n所以 $z^2$ 成立，后面还有一句话。";
+const PRICE = "Budget $5 per user";
+const AFTER_QUOTE = "引用后的文字照常显示";
+const LIVE = `> \`\`\`sh\n> $$\n> \`\`\`\n\n${AFTER_QUOTE}。${PRICE}/month 起。\n\n\`\`\`sh\nmake\n\`\`\`\n$$\nx = \\frac{1}{2}\n+ y\n$$\n\n所以 $z^2$ 成立，后面还有一句话。`;
 
 interface PageGlobals {
   document: { documentElement: { scrollWidth: number; clientWidth: number }; querySelectorAll(selector: string): Iterable<{ textContent: string | null }> };
   requestAnimationFrame(fn: () => void): number;
   __bad: string[];
+  __price: boolean;
 }
 
 let browser: Browser;
@@ -130,6 +133,7 @@ void describe("formulas", () => {
       assert.equal(await money.locator("[data-math]").count(), 0);
       const question = page.getByRole("group", { name: "Question" });
       assert.equal(await question.locator("[data-math]").count(), 4);
+      assert.ok((await question.locator(".t-question-text").textContent())!.startsWith("$x$ 用哪个"));
       assert.ok(await question.getByText("预算 $5").isVisible());
       await keep(page, `desktop-chat-${theme}`);
     }
@@ -168,25 +172,31 @@ void describe("formulas", () => {
     const live = isPhone ? "phone" : "live";
     const page = await open(t, `c/${ids[`c.${live}`]}`, { isPhone });
     await page.getByText("在。").waitFor();
-    await page.evaluate((selector) => {
+    await page.evaluate(([selector, price]) => {
       const g = globalThis as unknown as PageGlobals;
       g.__bad = [];
+      g.__price = false;
       const look = () => {
-        for (const node of g.document.querySelectorAll(selector)) if (/\$|\\frac/.test(node.textContent ?? "")) g.__bad.push(node.textContent!);
+        for (const node of g.document.querySelectorAll(selector)) if (/\\frac/.test(node.textContent ?? "")) g.__bad.push(node.textContent!);
+        const isPriceShown = [...g.document.querySelectorAll(selector)].some((node) => node.textContent?.includes(price));
+        if (g.__price && !isPriceShown) g.__bad.push("the price went away");
+        g.__price ||= isPriceShown;
         g.requestAnimationFrame(look);
       };
       look();
-    }, prose);
+    }, [prose, PRICE] as const);
     const sessionId = ids[`${live}Session`]!;
     const { messageId } = server.ledger.postUserMessage({ conversationId: ids[`c.${live}`]!, clientId: `${live}-1`, text: "推导" });
     const at = Date.now();
     server.ledger.applyDriverEvent(sessionId, { type: "message.delivered", messageIds: [messageId], at });
     server.ledger.applyDriverEvent(sessionId, { type: "message.processing", messageIds: [messageId], at });
-    for (let i = 4; i < BLOCK.length + 4; i += 4) {
-      server.ledger.applyDriverEvent(sessionId, { type: "agent.text_delta", delta: BLOCK.slice(i - 4, i), at: Date.now() });
+    for (let i = 4; i < LIVE.length + 4; i += 4) {
+      server.ledger.applyDriverEvent(sessionId, { type: "agent.text_delta", delta: LIVE.slice(i - 4, i), at: Date.now() });
       await page.waitForTimeout(60);
+      // The formula after it has not come yet.
+      if (LIVE.indexOf("make") < i && LIVE.indexOf("make") >= i - 4) await page.locator(prose, { hasText: AFTER_QUOTE }).first().waitFor();
     }
-    server.ledger.applyDriverEvent(sessionId, { type: "agent.text", uuid: "live-text", text: BLOCK, at: Date.now() });
+    server.ledger.applyDriverEvent(sessionId, { type: "agent.text", uuid: "live-text", text: LIVE, at: Date.now() });
     server.ledger.applyDriverEvent(sessionId, { type: "turn.ended", ok: true, interrupted: false, messageIds: [messageId], durationMs: 3_000, at: Date.now() });
     await page.locator(`${prose} [data-math=block]`).waitFor();
     await page.waitForTimeout(500);
@@ -196,7 +206,7 @@ void describe("formulas", () => {
     assert.equal(await page.locator(`${prose} [data-math]`).count(), 2);
     // The first formula shows as it was written while KaTeX loads.
     const bad = await page.evaluate(() => (globalThis as unknown as PageGlobals).__bad);
-    assert.deepEqual([...new Set(bad)].filter((text) => !text.includes("$$\nx = \\frac{1}{2}\n\n+ y\n$$")), []);
+    assert.deepEqual([...new Set(bad)].filter((text) => !text.includes("$$\nx = \\frac{1}{2}\n+ y\n$$")), []);
     await keep(page, `${isPhone ? "phone" : "desktop"}-streamed`);
   });
 });

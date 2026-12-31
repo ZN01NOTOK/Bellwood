@@ -1,10 +1,11 @@
 import { memo, useMemo, useSyncExternalStore } from "react";
 import type { ComponentProps, ReactNode } from "react";
 import type { KatexOptions } from "katex";
-import { mathIn } from "../../shared/math.ts";
 import type { MathPlace } from "../../shared/math.ts";
 import { MATH_ATTR, MATH_TEX_ATTR } from "../../shared/remark-math.ts";
 import { ChartLruCache } from "../charts/cache.ts";
+import { wordsOf } from "../plainText.ts";
+import type { Words } from "../plainText.ts";
 import { MATH_CACHE_MAX, MATH_LOAD_RETRY_MS } from "../limits.ts";
 
 type Katex = (typeof import("katex"))["default"];
@@ -91,14 +92,7 @@ export function MarkdownMath({ children, [MATH_ATTR]: place = "inline", [MATH_TE
 }
 
 /** Plain text with its formulas in the line. */
-export function MathText({ children: text }: { children: string }) {
-  return useMemo(() => {
-    const parts: ReactNode[] = [];
-    let at = 0;
-    for (const { start, end, tex, place } of mathIn(text).found) {
-      parts.push(text.slice(at, start), <Formula key={start} tex={tex} raw={text.slice(start, end)} place={place === "inline" ? place : "display"} />);
-      at = end;
-    }
-    return at === 0 ? text : <>{parts}{text.slice(at)}</>;
-  }, [text]);
+export function MathText({ children }: { children: string | Words }) {
+  return useMemo(() => (typeof children === "string" ? wordsOf(children) : children).map((part, i) =>
+    typeof part === "string" ? part : <Formula key={i} tex={part.tex} raw={part.raw} place={part.place === "inline" ? "inline" : "display"} />), [children]);
 }

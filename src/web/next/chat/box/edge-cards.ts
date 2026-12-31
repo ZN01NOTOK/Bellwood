@@ -4,7 +4,8 @@ import { ApiError } from "../../../client.ts";
 import type { CardAnswer, StepForYou, WaitingCard } from "../../../data-view.ts";
 import { cleanOptionLabel } from "../../../decision-actions.ts";
 import { errorLine, webErrorText } from "../../../format.ts";
-import { stripMarkdown } from "../../../plainText.ts";
+import { plainLines, textOf } from "../../../plainText.ts";
+import type { Words } from "../../../plainText.ts";
 import { routerDecisionText } from "../../../router-decision-text.ts";
 import type { PermissionAnswers } from "../../../ui/strip.tsx";
 
@@ -30,11 +31,11 @@ export const cardsOfWorker = (cards: readonly WaitingCard[], workerId: WorkerId 
 const ASKS = /[?？]["'”’)）」』]*$/u;
 
 /** The one sentence of a question. All of it stays in the conversation. */
-export function questionLineOf(question: string, context: string | null): string {
+export function questionLineOf(question: string, context: string | null): Words {
   const { title, emphasized } = routerDecisionText(question, context ?? "");
-  if (emphasized) return title;
-  const lines = `${question}\n${context ?? ""}`.split("\n").map(stripMarkdown).filter((line) => line !== "");
-  return lines.findLast((line) => ASKS.test(line)) ?? lines[0] ?? question;
+  if (emphasized) return [title];
+  const lines = plainLines(`${question}\n${context ?? ""}`).filter((line) => textOf(line) !== "");
+  return lines.findLast((line) => ASKS.test(textOf(line))) ?? lines[0] ?? [question];
 }
 
 /** The options as they are shown. Two that would then read the same keep all of their words. */

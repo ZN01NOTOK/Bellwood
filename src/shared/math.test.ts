@@ -2,9 +2,8 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { describe, expect, it } from "vitest";
-import { MATH_MAX_CHARS, MATH_WAIT_CHARS } from "./limits.ts";
-import { mathIn, replaceMath } from "./math.ts";
-import { MATH_ATTR, MATH_TEX_ATTR, remarkMath } from "./remark-math.ts";
+import { MATH_MAX_CHARS } from "./limits.ts";
+import { MATH_ATTR, MATH_TEX_ATTR, readMath, remarkMath } from "./remark-math.ts";
 
 interface Node { type: string; value?: string; data?: { hProperties?: Record<string, string> }; children?: Node[]; position?: { start: { offset: number }; end: { offset: number } } }
 
@@ -89,31 +88,23 @@ describe("formulas in Markdown", () => {
     time(() => without.parse(text));
     const base = Math.min(time(() => without.parse(text)), time(() => without.parse(text)));
     expect(Math.min(time(() => parser.parse(text)), time(() => parser.parse(text)))).toBeLessThan(base * 5 + 200);
-    expect(time(() => mathIn(text))).toBeLessThan(base * 5 + 200);
   });
 });
 
-describe("formulas in plain text", () => {
-  it("finds what Markdown finds", () => {
-    for (const [text, expected] of FORMULAS.filter(([one]) => !/^[>|]/.test(one))) expect(mathIn(text).found.map(({ place, tex }) => [place, tex.replace(/\n */g, "\n")])).toEqual(expected);
-  });
+describe("reading the formulas of a text", () => {
+  it.each(FORMULAS)("reads %j as Markdown does", (text, expected) => expect(readMath(text).formulas.map(({ place, tex }) => [place, tex])).toEqual(expected));
+  it.each(PLAIN)("finds none in %j", (text) => expect(readMath(text).formulas).toEqual([]));
 
   it.each<[string, string[]]>([
     ["Budget $5, solve \\(x^2\\).", ["x^2"]],
     ["预算 $5，求 \\[x^2\\] 和 $y$", ["x^2", "y"]],
     ["没写完的 $$ 后面有 \\(x\\) 和 $y$", ["x", "y"]],
     ["没写完的 \\( 后面有 $y$ 和 \\[z\\]", ["y", "z"]],
-    ["没写完的 \\[ 后面有 \\(x\\)", ["x"]],
-  ])("finds the formulas after a mark that never ends in %j, as Markdown does", (text, expected) => {
-    expect(mathOf(text).map(([, tex]) => tex)).toEqual(expected);
-    expect(mathIn(text).found.map(({ tex }) => tex)).toEqual(expected);
-  });
-
-  it("replaces only formulas", () => expect(replaceMath("$5 `$x$` $y$ \\(z\\)", (_, raw) => `<${raw}>`)).toBe("$5 `$x$` <$y$> <\\(z\\)>"));
+    ["> ```\n> $x$\n> ```\n\n`$y$` $z$", ["z"]],
+  ])("finds the formulas after what is none in %j", (text, expected) => expect(readMath(text).formulas.map(({ tex }) => tex)).toEqual(expected));
 
   it.each([
-    ["得 \\(x + ", 2], ["得：\n\n$$\nx\n\ny", 4], ["见 $x^", 2], ["见 $", 2], ["见 \\", 2],
-    ["Budget $5, solve \\(x^2\\).", -1], ["Budget $5, solve \\(x^2", 17],
-    ["用 $HOME 和", -1], ["涨到 $5 元", -1], ["$$ is the pid\n", -1], ["`$x", -1], [`$x=${"1".repeat(MATH_WAIT_CHARS)}`, -1],
-  ])("tells whether %j may still become a formula", (text, open) => expect(mathIn(text).open).toBe(open));
+    ["得：\n\n$$\nx\n\ny", 4], ["得：\n\\[ x", 3], ["见\n\n> 1. $$\n> x", 3], ["a\n$", 2], ["a\n\\", 2],
+    ["得 \\(x + ", -1], ["见 $x^", -1], ["见 $$x", -1], ["> ```\n> $$\n> ```\n\n后文", -1], ["```\n$$\n", -1], ["    $$\n", -1], ["$$\nx\n$$", -1],
+  ])("tells where a standalone formula of %j still waits for its end", (text, open) => expect(readMath(text).open).toBe(open));
 });

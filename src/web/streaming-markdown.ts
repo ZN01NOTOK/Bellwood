@@ -1,4 +1,5 @@
-import { mathBlockInLine, mathIn } from "../shared/math.ts";
+import { readMath } from "../shared/remark-math.ts";
+import type { Formula } from "../shared/remark-math.ts";
 
 export interface MarkdownBlockSplit {
   readonly frozen: readonly string[];
@@ -24,29 +25,20 @@ function fenceOf(line: string): string | undefined {
   return /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
 }
 
-/** The fence that is open after a line, or an empty text. */
-function fenceAfter(line: string, fence: string): string {
-  const marker = fenceOf(line);
-  if (!fence) return marker ?? "";
-  return marker?.startsWith(fence) && line.trim() === marker ? "" : fence;
-}
-
 export function splitMarkdownBlocks(source: string): MarkdownBlockSplit {
   const frozen: string[] = [];
+  const { formulas, open } = readMath(source);
+  const isInFormula = (at: number) => (open >= 0 && at > open) || formulas.some(({ start, end }) => start < at && at < end);
   let start = 0;
   let cursor = 0;
   let fence = "";
-  let mathEnd = 0;
   for (const match of source.matchAll(/[^\n]*\n/g)) {
     const line = match[0];
-    if (!fence && cursor >= mathEnd) {
-      const math = mathBlockInLine(source, cursor);
-      if (math) mathEnd = math === "open" ? source.length : math.end;
-    }
     cursor += line.length;
-    if (cursor <= mathEnd) continue;
-    fence = fenceAfter(line, fence);
-    if (!fence && line.trim() === "" && cursor > start + line.length) {
+    const marker = fenceOf(line);
+    if (marker && !fence) fence = marker;
+    else if (marker && marker.startsWith(fence) && line.trim() === marker) fence = "";
+    if (!fence && line.trim() === "" && cursor > start + line.length && !isInFormula(cursor)) {
       const block = source.slice(start, cursor);
       if (LIST_OR_INDENTED_CODE.test(block) && POSSIBLE_CONTINUATION.test(source.slice(cursor))) continue;
       frozen.push(block);
@@ -56,37 +48,24 @@ export function splitMarkdownBlocks(source: string): MarkdownBlockSplit {
   return { frozen, tail: source.slice(start) };
 }
 
-/** Hides the formulas of a text, so that their signs do not read as marks of Markdown. The text ends where a formula starts that is still being written, at `open`. */
-export function maskMath(text: string): { masked: string; open: number } {
-  const { found, open } = mathIn(text);
-  const end = open < 0 ? text.length : open;
+/** Hides formulas, so that their signs do not read as marks of Markdown. */
+export function maskFormulas(text: string, formulas: readonly Formula[]): string {
   let masked = "";
-  let at = 0;
-  for (const formula of found) {
-    if (formula.start > end) break;
-    masked += text.slice(at, formula.start) + ".".repeat(formula.end - formula.start);
-    at = formula.end;
-  }
-  return { masked: masked + text.slice(at, end), open };
+  for (const { start, end } of formulas) masked += text.slice(masked.length, start) + "\ufffc".repeat(end - start);
+  return masked + text.slice(masked.length);
+}
+
+/** Where a standalone formula starts that is still being written, or the end. An empty line shows it as it was written, so one that never ends holds back no more than its paragraph. */
+export function heldFrom(text: string, open: number): number {
+  return open < 0 || /\n[ \t>]*\r?\n/.test(text.slice(open)) ? text.length : open;
 }
 
 export function stabilizeStreamingTail(tail: string): string {
-  let fence = "";
-  let codeEnd = 0;
-  let at = 0;
-  for (const [line] of tail.matchAll(/[^\n]*\n|[^\n]+$/g)) {
-    const before = fence;
-    fence = fenceAfter(line, fence);
-    at += line.length;
-    if (before && !fence) codeEnd = at;
-  }
-  if (fence) return tail;
-  return tail.slice(0, codeEnd) + stabilizeText(tail.slice(codeEnd));
-}
-
-function stabilizeText(tail: string): string {
-  const { masked, open } = maskMath(tail);
-  if (open >= 0) tail = tail.slice(0, open);
+  const { formulas, open } = readMath(tail);
+  const end = heldFrom(tail, open);
+  const masked = maskFormulas(tail, formulas).slice(0, end);
+  tail = tail.slice(0, end);
+  if (/^ {0,3}(`{3,}|~{3,})/m.test(tail)) return tail;
   const stack: string[] = [];
   for (const match of masked.matchAll(/\\.|`+|\*\*|~~|__/g)) {
     const token = match[0];

@@ -6,8 +6,7 @@ import { FEISHU_CARD_MARKDOWN_JSON_BYTES, FEISHU_CARD_MAX_CHARS, FEISHU_CATCHUP_
 import type { RouterCommandRecord, RouterItem } from "../../shared/router.ts";
 import { parseLocalHref, sentFilesOf, type SentFile } from "../../shared/sent-files.ts";
 import { describeStep, STEP_TEXT } from "../../shared/step-labels.ts";
-import { markdownParser } from "../../shared/markdown.ts";
-import { MATH_ATTR, remarkMath } from "../../shared/remark-math.ts";
+import { MATH_ATTR, mathParser } from "../../shared/remark-math.ts";
 import type { FeishuChatBinding } from "./store.ts";
 
 export type FeishuOutboundIntent =
@@ -164,7 +163,6 @@ interface MdastNode {
 const FEISHU_IMAGE_KEY = /^img_[\w-]+$/;
 const WEB_URL = /^https?:\/\//i;
 const MAY_NEED_EDIT = /\]\(|\]\[|<[a-z][a-z0-9+.-]*:|\$|\\[([]/i;
-const cardParser = markdownParser().use(remarkMath);
 
 const fileNameOf = (path: string) => path.split(/[\\/]/).filter((part) => part !== "").at(-1) ?? "";
 
@@ -206,7 +204,7 @@ export function feishuCardMarkdown(text: string): string {
     }
     for (const child of node.children ?? []) visit(child, linked, node.type === "root");
   };
-  visit(cardParser.parse(text) as MdastNode, false, false);
+  visit(mathParser.parse(text) as MdastNode, false, false);
   if (edits.length === 0) return text;
   edits.sort((a, b) => b.start - a.start);
   let out = text;

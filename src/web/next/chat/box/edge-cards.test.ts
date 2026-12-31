@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../../../client.ts";
 import type { StepForYou, WaitingCard } from "../../../data-view.ts";
+import { textOf } from "../../../plainText.ts";
 import { makeMessage } from "../../../test-utils.ts";
 import { answerProblem, answersOf, cardsOfWorker, edgeCardsOf, questionLineOf, wasAnswered } from "./edge-cards.ts";
 
@@ -28,7 +29,7 @@ describe("the one sentence", () => {
     ["one that ends in a quote", "Plan", "他问“现在发吗？”", "他问“现在发吗？”"],
     ["the first line when nothing asks", "## Plan ready\nLook at it", "All of it", "Plan ready"],
     ["a picture alone", "![](a.png)", null, "![](a.png)"],
-  ])("%s", (_, question, context, line) => expect(questionLineOf(question, context)).toBe(line));
+  ])("%s", (_, question, context, line) => expect(textOf(questionLineOf(question, context))).toBe(line));
 });
 
 it("shows options without their mark, unless two would read the same", () => {

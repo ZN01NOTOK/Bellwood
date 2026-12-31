@@ -1,4 +1,4 @@
-import { MATH_MAX_CHARS, MATH_WAIT_CHARS } from "./limits.ts";
+import { MATH_MAX_CHARS } from "./limits.ts";
 
 /** A formula in text. `end` is the offset after its closing mark. */
 export interface MathSpan {
@@ -12,9 +12,8 @@ export type MathPlace = "block" | "display" | "inline";
 const CLOSING = { $: "$", $$: "$$", "\\(": "\\)", "\\[": "\\]" } as const;
 type Opening = keyof typeof CLOSING;
 
-// A formula holds no backtick, and NUL stands for code that was taken out.
-const TOKEN = /\\[^\n]|\$+|[`\0]|\n[ \t>]*(?=\n)/g;
-const LINE_START = /^[ \t>]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*$/;
+// A formula holds no backtick.
+const TOKEN = /\\[^\n]|\$+|`|\n[ \t>]*(?=\n)/g;
 const CJK = /[\u3000-\u303f\u3040-\u30ff\u4e00-\u9fff\uff00-\uffef]/;
 const SIGN = /[\\^_=+<>]/;
 const WORDS = /\s\(?[A-Za-z]{2,}|[A-Za-z]{2,}\s/;
@@ -64,77 +63,23 @@ function scan(source: string, at: number, opening: Opening, isBlock: boolean): M
     if (match.index - from > MATH_MAX_CHARS) return null;
     if (token === closing) return accept(match.index);
     // Stopping at a second opening mark also keeps a long run of unclosed ones linear.
-    if (token === opening || token === "`" || token === "\0") return null;
+    if (token === opening || token === "`") return null;
     if (token[0] === "\n" && !isBlock) return null;
     if (token[0] === "$" && (opening === "$" || token.length > 1)) return null;
-    // A single dollar sign in front of another formula is an amount of money.
-    if (opening === "$" && (token === "\\(" || token === "\\[")) return null;
   }
-  const rest = source.slice(from, from + MATH_MAX_CHARS + 1);
-  if (rest.length > MATH_MAX_CHARS) return null;
-  // Words in front of the first sign have been shown already, so a later sign does not take them back.
-  if (opening === "$" && (rest.length > MATH_WAIT_CHARS || isProse(rest.split(SIGN, 1)[0]!))) return null;
-  // The first line after `$$` is whole, and it only says something about the shell.
-  if (opening === "$$" && rest.includes("\n") && isProse(rest.slice(0, rest.indexOf("\n")))) return null;
-  return "open";
+  return isBlock && source.length - from <= MATH_MAX_CHARS ? "open" : null;
 }
 
-/** The formula that takes whole lines and starts at `at`, where a block of Markdown starts. */
+/** The formula that takes whole lines and starts at `at`, where a block of Markdown starts. It is "open" when the text ends before the formula, or its opening mark, does. */
 export function mathBlockAt(source: string, at: number): MathSpan | "open" | null {
+  if (at === source.length - 1) return "open";
   const opening = openingAt(source, at);
   return opening === "$$" || opening === "\\[" ? scan(source, at, opening, true) : null;
 }
 
-/** The formula in a paragraph that starts at `at`. It is "open" when the text ends before the formula does. */
-export function mathInlineAt(source: string, at: number): MathSpan | "open" | null {
+/** The formula in a paragraph that starts at `at`. */
+export function mathInlineAt(source: string, at: number): MathSpan | null {
   const opening = openingAt(source, at);
-  return opening && scan(source, at, opening, false);
-}
-
-const isLineStart = (source: string, at: number) => LINE_START.test(source.slice(source.lastIndexOf("\n", at - 1) + 1, at));
-
-const mathAt = (source: string, at: number) => (isLineStart(source, at) ? mathBlockAt(source, at) : null) ?? mathInlineAt(source, at);
-
-/** The formula that takes whole lines and starts in the line at `lineStart`. */
-export function mathBlockInLine(source: string, lineStart: number): MathSpan | "open" | null {
-  const lead = /^[ \t>]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*/.exec(source.slice(lineStart, source.indexOf("\n", lineStart) + 1 || undefined))![0];
-  return mathBlockAt(source, lineStart + lead.length);
-}
-
-export interface MathPiece extends MathSpan { start: number }
-
-/** The formulas of a text outside of its code, and where the first one starts that may still end in text to come, or -1. */
-export function mathIn(source: string): { found: MathPiece[]; open: number } {
-  const found: MathPiece[] = [];
-  let open = -1;
-  const marks = /\\(?:[^\n]|$)|\$+|`+/g;
-  for (let match = marks.exec(source); match; match = marks.exec(source)) {
-    const [token] = match;
-    if (token[0] === "`") {
-      const close = new RegExp(`(?<!\`)${token}(?!\`)`, "g");
-      close.lastIndex = marks.lastIndex;
-      // The code goes on to the end.
-      if (!close.exec(source)) break;
-      marks.lastIndex = close.lastIndex;
-      continue;
-    }
-    // A last backslash may be half of an opening mark.
-    const span = token === "\\" ? "open" : mathAt(source, match.index);
-    if (span === "open" && open < 0) open = match.index;
-    if (span === "open" || span === null) continue;
-    found.push({ start: match.index, ...span });
-    marks.lastIndex = span.end;
-  }
-  return { found, open };
-}
-
-/** Replaces every formula. */
-export function replaceMath(source: string, replace: (piece: MathPiece, raw: string) => string): string {
-  let out = "";
-  let at = 0;
-  for (const piece of mathIn(source).found) {
-    out += source.slice(at, piece.start) + replace(piece, source.slice(piece.start, piece.end));
-    at = piece.end;
-  }
-  return out + source.slice(at);
+  const span = opening && scan(source, at, opening, false);
+  return span === "open" ? null : span;
 }

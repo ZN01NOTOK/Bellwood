@@ -1,9 +1,11 @@
+import { markdownParser } from "./markdown.ts";
 import { mathBlockAt, mathInlineAt } from "./math.ts";
 import type { MathPlace, MathSpan } from "./math.ts";
 
 /** Holds the MathPlace of a formula. */
 export const MATH_ATTR = "data-math";
 export const MATH_TEX_ATTR = "data-tex";
+const OPEN = "mathOpen";
 
 type Code = number | null;
 type State = (code: Code) => State | undefined;
@@ -30,7 +32,8 @@ interface CompileContext {
   sliceSerialize(token: object): string;
   stack: { value?: string; data?: object }[];
 }
-type Parse = (doc: string, file: unknown) => unknown;
+interface Node { type: string; value?: string; data?: object; children?: Node[]; position?: { start: { offset: number }; end: { offset: number } } }
+type Parse = (doc: string, file: unknown) => Node;
 interface Processor {
   parser?: Parse;
   data(): { micromarkExtensions?: object[]; fromMarkdownExtensions?: object[] };
@@ -64,7 +67,7 @@ const LINE_ENDING: Construct = { ...NEXT_LINE, tokenize: (effects, ok) => (code)
   return ok;
 } };
 
-function construct(type: "mathBlock" | "mathInline", spanAt: (at: number) => MathSpan | "open" | null): Construct {
+function construct(type: "mathBlock" | "mathInline", spanAt: (at: number) => MathSpan | null): Construct {
   const isBlock = type === "mathBlock";
   return {
     name: type,
@@ -72,7 +75,7 @@ function construct(type: "mathBlock" | "mathInline", spanAt: (at: number) => Mat
     concrete: isBlock,
     tokenize(effects, ok, nok) {
       const span = spanAt(this.now().offset);
-      if (span === null || span === "open") return nok;
+      if (span === null) return nok;
       if (isBlock && this.interrupt) return ok;
       const { end } = span;
       const line: State = (code) => {
@@ -122,17 +125,52 @@ export function remarkMath(this: unknown): void {
   const data = processor.data();
   const parse = processor.parser!;
   let source = "";
+  let open = -1;
   processor.parser = (doc, file) => {
     // The parser drops a byte order mark without counting it.
     source = doc.startsWith("\ufeff") ? doc.slice(1) : doc;
+    open = -1;
     try {
-      return parse(source, file);
+      const tree = parse(source, file);
+      if (open >= 0) tree.data = { ...tree.data, [OPEN]: open };
+      return tree;
     } finally {
       source = "";
     }
   };
-  const block = construct("mathBlock", (at) => mathBlockAt(source, at));
+  const block = construct("mathBlock", (at) => {
+    const span = mathBlockAt(source, at);
+    if (span !== "open") return span;
+    if (open < 0) open = at;
+    return null;
+  });
   const inline = construct("mathInline", (at) => mathInlineAt(source, at));
   (data.micromarkExtensions ??= []).push({ flow: { [DOLLAR]: block, [BACKSLASH]: block }, text: { [DOLLAR]: inline, [BACKSLASH]: inline } });
   (data.fromMarkdownExtensions ??= []).push({ enter: { mathBlock: enter, mathInline: enter }, exit: { mathBlock: exit(true), mathInline: exit(false) } });
+}
+
+export const mathParser = markdownParser().use(remarkMath);
+
+export interface Formula { start: number; end: number; raw: string; tex: string; place: MathPlace }
+
+const MAY_HOLD_MATH = /\$|\\(?:[([]|$)/;
+
+/**
+ * The formulas of a Markdown text, and where the line starts with a standalone one that has not ended yet, or -1.
+ * Only the parser knows what is code, a quote or a list, so nothing else looks for formulas.
+ */
+export function readMath(text: string): { formulas: Formula[]; open: number } {
+  const formulas: Formula[] = [];
+  if (!MAY_HOLD_MATH.test(text)) return { formulas, open: -1 };
+  const tree = mathParser.parse(text) as Node;
+  const visit = ({ type, value = "", data, position, children = [] }: Node) => {
+    if (type === "math") {
+      const { [MATH_ATTR]: place, [MATH_TEX_ATTR]: tex } = (data as { hProperties: { [MATH_ATTR]: MathPlace; [MATH_TEX_ATTR]: string } }).hProperties;
+      formulas.push({ start: position!.start.offset, end: position!.end.offset, raw: value, tex, place });
+    }
+    children.forEach(visit);
+  };
+  visit(tree);
+  const open = (tree.data as { [OPEN]?: number } | undefined)?.[OPEN];
+  return { formulas, open: open === undefined ? -1 : text.lastIndexOf("\n", open - 1) + 1 };
 }

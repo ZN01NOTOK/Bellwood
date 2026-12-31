@@ -1,8 +1,3 @@
-// 任务图技能 fusa-task-graph（docs/orchestration-skill-design.md 第 5、6、9.4 节）的守卫：
-// - 正文：从基础提示词搬过来的建图规矩一条不少，全部 hub graph 命令和 JSON 契约都在；大小、说明长度有上限；
-// - 一份文件覆盖六家：各家驱动挂上的都是守护进程写的那一个 SKILL.md（claude 软链、agy 硬链接、codex/pi/deepseek 直接指目录），
-//   cursor 没有原生入口只读文件；只挂给项目经理；
-// - hub help graph 打印同一份正文；回执、hub status 那一行手册路径。
 import { linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,24 +8,15 @@ import {
   HUB_COMMANDS,
   isBuiltinProductSkill,
   isInternalSkillCommand,
-  ORCHESTRATION_SKILL_DESCRIPTION,
-  ORCHESTRATION_SKILL_DESCRIPTION_MAX_CHARS,
-  ORCHESTRATION_SKILL_MAX_BYTES,
   ORCHESTRATION_SKILL_NAME,
-  orchestrationSkillBody,
-  orchestrationSkillMarkdown,
-  productSkillsCatalogEntry,
   TASK_GRAPH_CREATE_JSON_HINT,
   TASK_GRAPH_PATCH_JSON_HINT,
-  TASK_GRAPH_SKILL_DESCRIPTION,
-  TASK_GRAPH_SKILL_DESCRIPTION_MAX_CHARS,
   TASK_GRAPH_SKILL_MAX_BYTES,
   STEP_SLOT_NAME_MAX_CHARS,
   TAKEOVER_PREDECESSORS_MAX,
   TASK_GRAPH_MANUAL_SUMMARY,
   TASK_GRAPH_SKILL_NAME,
   taskGraphSkillBody,
-  taskGraphSkillMarkdown,
   vendorSpec,
   type AgentSessionRow,
   type LaunchFiles,
@@ -44,7 +30,7 @@ import { claudePluginDirOf, ensureClaudeSkillPlugin } from "../vendors/claude/sk
 import { buildSkillsExtraRootsRequest, readCodexLaunchConfig } from "../vendors/codex/protocol.ts";
 import { buildDeepSeekSkillsPatch } from "../vendors/deepseek/driver.ts";
 import { buildPiArgs } from "../vendors/pi/protocol.ts";
-import { orchestrationSkillFile, removeProductSkills, taskGraphManualNote, taskGraphSkillFile, writeProductSkills } from "./task-graph-skill.ts";
+import { taskGraphManualNote } from "./task-graph-skill.ts";
 
 const hub = HUB_COMMAND;
 
@@ -81,7 +67,7 @@ describe("任务图技能正文", () => {
   it("建图规矩：goal + steps、一图一事、按会话边界拆步骤、默认一条线共用 worktree、多路合流落盘 upstream/、项目经理检查点、审查步骤", () => {
     const body = taskGraphSkillBody();
     // 编排简化第 4 步：节点类型只剩一种、状态只剩四个，手册里不再出现 gate 节点、kind 和旧状态
-    expect(taskGraphSkillMarkdown()).not.toMatch(/\bgate\b|\bkind\b|\bready\b|attention|waiting_user|门禁/u);
+    expect(body).not.toMatch(/\bgate\b|\bkind\b|\bready\b|attention|waiting_user|门禁/u);
     for (const word of [
       "活分前后几段接力、要中途确认或要审查时，鼓励建图：就绪步骤自动开工，顺利做完自动收工并带着交棒拉起下一步、不叫醒你，工作台看得到每步进度；审查步骤自带隔离检出和防篡改核对。只要一个会话的活，单独派 Worker 也行。",
       `用 \`${hub} graph create\` 一次写下整张图的 \`goal\`（总目标）和 \`steps\`（步骤数组），带 \`brief\` 的就绪步骤建好即自动开工。`,
@@ -153,24 +139,8 @@ describe("任务图技能正文", () => {
     expect(commands).not.toContain("--incomplete");
   });
 
-  it("SKILL.md：Agent Skills 的 frontmatter（name 和目录名一致、description 先说什么时候加载再说什么时候不用）；全文、说明都在上限内", () => {
-    const md = taskGraphSkillMarkdown();
-    const frontmatter = /^---\nname: (.+)\ndescription: (.+)\n---\n\n/.exec(md);
-    expect(frontmatter).not.toBeNull();
-    expect(frontmatter![1]).toBe(TASK_GRAPH_SKILL_NAME);
-    expect(frontmatter![2]).toBe(TASK_GRAPH_SKILL_DESCRIPTION);
-    expect(md.slice(frontmatter![0].length)).toBe(taskGraphSkillBody());
-    // 名字不叫 orchestration：本机已有别家的同名技能
-    expect(TASK_GRAPH_SKILL_NAME).toBe("fusa-task-graph");
-    expect(TASK_GRAPH_SKILL_NAME).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
-    expect(TASK_GRAPH_SKILL_DESCRIPTION.indexOf("先加载")).toBeLessThan(TASK_GRAPH_SKILL_DESCRIPTION.indexOf("不用加载"));
-    expect(TASK_GRAPH_SKILL_DESCRIPTION).not.toContain("\n");
-    expect([...TASK_GRAPH_SKILL_DESCRIPTION].length).toBeLessThanOrEqual(TASK_GRAPH_SKILL_DESCRIPTION_MAX_CHARS);
-    expect(Buffer.byteLength(md, "utf8")).toBeLessThanOrEqual(TASK_GRAPH_SKILL_MAX_BYTES);
-    // 内容只随版本变：不带时间、会话号、路径（各会话、各次启动逐字节一样，缓存稳定）
-    expect(taskGraphSkillMarkdown()).toBe(md);
-    expect(md).not.toMatch(/\/Users\/|\/launch\/|\d{4}-\d{2}-\d{2}/);
-    // 网页 `/` 菜单隐藏三种命令名形式，不误伤普通技能
+  it("keeps the explicit manual bounded and recognizes retired names", () => {
+    expect(Buffer.byteLength(taskGraphSkillBody())).toBeLessThanOrEqual(TASK_GRAPH_SKILL_MAX_BYTES);
     expect(isInternalSkillCommand("fusa-task-graph")).toBe(true);
     expect(isInternalSkillCommand("fusa:fusa-task-graph")).toBe(true);
     expect(isInternalSkillCommand("skill:fusa-task-graph")).toBe(true);
@@ -186,29 +156,7 @@ describe("任务图技能正文", () => {
     expect(isInternalSkillCommand("skill:review")).toBe(false);
   });
 
-  it("bellwood-orchestration SKILL.md：frontmatter、描述与正文预算、无路径/日期且纳入 productSkillsCatalogEntry", () => {
-    const md = orchestrationSkillMarkdown();
-    const frontmatter = /^---\nname: (.+)\ndescription: (.+)\n---\n\n/.exec(md);
-    expect(frontmatter).not.toBeNull();
-    expect(frontmatter![1]).toBe(ORCHESTRATION_SKILL_NAME);
-    expect(frontmatter![2]).toBe(ORCHESTRATION_SKILL_DESCRIPTION);
-    expect(md.slice(frontmatter![0].length)).toBe(orchestrationSkillBody());
-    expect(ORCHESTRATION_SKILL_NAME).toBe("bellwood-orchestration");
-    expect(ORCHESTRATION_SKILL_NAME).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
-    expect(ORCHESTRATION_SKILL_DESCRIPTION).not.toContain("\n");
-    expect([...ORCHESTRATION_SKILL_DESCRIPTION].length).toBeLessThanOrEqual(ORCHESTRATION_SKILL_DESCRIPTION_MAX_CHARS);
-    expect(Buffer.byteLength(md, "utf8")).toBeLessThanOrEqual(ORCHESTRATION_SKILL_MAX_BYTES);
-    expect(orchestrationSkillMarkdown()).toBe(md);
-    expect(md).toContain("--review-branch <分支> --expect-commit <完整提交号>");
-    expect(md).not.toContain("直接派裸 Worker");
-    expect(md).not.toMatch(/\/Users\/|\/launch\/|\d{4}-\d{2}-\d{2}/);
-    expect(productSkillsCatalogEntry()).toContain(TASK_GRAPH_SKILL_NAME);
-    expect(productSkillsCatalogEntry()).toContain(ORCHESTRATION_SKILL_NAME);
-    expect(productSkillsCatalogEntry()).not.toContain("## 建图");
-    expect(productSkillsCatalogEntry()).not.toContain("## 1.");
-  });
-
-  it("hub help graph 打印同一份正文（读不到文件时的入口）；hub help 里列了这一条", async () => {
+  it("hub help graph 打印同一份正文", async () => {
     let out = "";
     const io = { argv: ["help", "graph"], env: {}, cwd: "/", stdout: { write: (s: string) => ((out += s), true) }, stderr: { write: () => true }, stdin: process.stdin };
     expect(await runHub(io as never)).toBe(0);
@@ -216,34 +164,18 @@ describe("任务图技能正文", () => {
   });
 });
 
-describe("技能文件：只在项目经理的启动目录里写一份", () => {
-  it("writeProductSkills 写 <启动目录>/skills/{fusa-task-graph,bellwood-orchestration}/SKILL.md，返回 skills/；只动启动目录", () => {
-    const sessionDir = sessionLaunchDir(join(dir, "launch"), 7);
-    const skillsDir = writeProductSkills(sessionDir);
-    expect(skillsDir).toBe(join(sessionDir, "skills"));
-    expect(readFileSync(taskGraphSkillFile(sessionDir), "utf8")).toBe(taskGraphSkillMarkdown());
-    expect(readFileSync(orchestrationSkillFile(sessionDir), "utf8")).toBe(orchestrationSkillMarkdown());
-    if (process.platform !== "win32") {
-      expect(statSync(taskGraphSkillFile(sessionDir)).mode & 0o777).toBe(0o600);
-      expect(statSync(orchestrationSkillFile(sessionDir)).mode & 0o777).toBe(0o600);
-    }
-    removeProductSkills(sessionDir);
-    expect(() => statSync(skillsDir)).toThrow();
-  });
-
-  it("手册那一行（graph create/patch 回执、hub status）：有启动目录写这个会话的绝对路径，没有只指 hub help graph", () => {
-    const launchDir = join(dir, "launch");
-    expect(taskGraphManualNote(launchDir, 12)).toBe(
-      `任务图手册（${TASK_GRAPH_MANUAL_SUMMARY}）：\`${taskGraphSkillFile(sessionLaunchDir(launchDir, 12))}\`（也可以 \`${hub} help graph\`）`,
-    );
-    expect(taskGraphManualNote(undefined, 12)).toBe(`任务图手册（${TASK_GRAPH_MANUAL_SUMMARY}）：运行 \`${hub} help graph\``);
-  });
+it("points old graph receipts to the CLI manual", () => {
+  expect(taskGraphManualNote()).toBe(`任务图手册（${TASK_GRAPH_MANUAL_SUMMARY}）：运行 \`${hub} help graph\``);
 });
 
 describe("六家怎么挂（spec 的 capabilities.skills）：挂上的都是同一个文件", () => {
   const prepare = () => {
     const sessionDir = sessionLaunchDir(join(dir, "launch"), 7);
-    const skillsDir = writeProductSkills(sessionDir);
+    const skillsDir = join(sessionDir, "skills");
+    for (const name of [TASK_GRAPH_SKILL_NAME, ORCHESTRATION_SKILL_NAME]) {
+      mkdirSync(join(skillsDir, name), { recursive: true });
+      writeFileSync(join(skillsDir, name, "SKILL.md"), "fixture");
+    }
     const promptFile = join(sessionDir, "prompt.md");
     writeFileSync(promptFile, "你是项目经理。");
     const files: LaunchFiles = { promptFile, skillsDir, env: {}, fingerprint: "fp" };
@@ -252,8 +184,8 @@ describe("六家怎么挂（spec 的 capabilities.skills）：挂上的都是同
       skillsDir,
       promptFile,
       files,
-      real: taskGraphSkillFile(sessionDir),
-      realOrchestration: orchestrationSkillFile(sessionDir),
+      real: join(skillsDir, TASK_GRAPH_SKILL_NAME, "SKILL.md"),
+      realOrchestration: join(skillsDir, ORCHESTRATION_SKILL_NAME, "SKILL.md"),
     };
   };
 
@@ -330,7 +262,7 @@ describe("六家怎么挂（spec 的 capabilities.skills）：挂上的都是同
     writeFileSync(join(dir, "other", "x"), "x");
     linkSync(join(dir, "other", "x"), linked);
     writeAgyPromptRules(promptFile, skillsDir);
-    expect(readFileSync(linked, "utf8")).toBe(taskGraphSkillMarkdown());
+    expect(readFileSync(linked, "utf8")).toBe("fixture");
   });
 
   it("pi：--skill <启动目录>/skills；deepseek：--patch 给 skill-filesystem 设 customSkillDirs（驱动层见 deepseek.test.ts）", () => {

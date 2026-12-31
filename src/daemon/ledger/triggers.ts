@@ -23,7 +23,7 @@ import { TRIGGER_SELECT, createTriggerOnceIn, deleteTriggerIn, expireEventTrigge
 import { assertEventOwner, resolveTriggerEvent, testTriggerEvent, type TriggerCaller as Caller } from "./trigger-event-rules.ts";
 import { triggerEventsEnabled } from "./trigger-event-gate.ts";
 import { createTriggerSignals, type TriggerSignals } from "./trigger-signals.ts";
-import { eventCheckNotice, triggerListText, triggerReceiptText, triggerShowText, triggerSummaryText } from "./trigger-text.ts";
+import { eventCheckNotice, reportStatusNotice, triggerListText, triggerReceiptText, triggerShowText, triggerSummaryText } from "./trigger-text.ts";
 
 export type TriggerCommand = Extract<HubCommand, `trigger.${string}`>;
 export type LedgerTriggers = ReturnType<typeof createLedgerTriggers>;
@@ -246,7 +246,7 @@ export function createLedgerTriggers(
     changedIn(p, row);
     const trigger = toTrigger(triggerRow(db, row.id)!);
     const hint = trigger.status === "active" ? "" : `它已经结束，要重新启动用 ${HUB_COMMAND} trigger resume ${row.id}。`;
-    return { text: `已修改触发器 #${trigger.id}“${trigger.name}”：${triggerSummaryText(trigger, t)}。${hint}${eventCheckNotice(trigger.event)}`, data: { trigger } };
+    return { text: `已修改触发器 #${trigger.id}“${trigger.name}”：${triggerSummaryText(trigger, t)}。${hint}${eventCheckNotice(trigger.event)}${args.event ? reportStatusNotice(trigger.event) : ""}`, data: { trigger } };
   };
 
   const checkVersion = (row: TriggerDbRow, version?: string) => {

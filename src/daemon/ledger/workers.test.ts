@@ -2759,6 +2759,7 @@ describe("Worker 最大时间（--max-time）超时静默唤醒项目经理", ()
     });
     expect(wake.text).toContain(`【Worker #${worker.id}（修 X）已超过最大时间（20m）】`);
     expect(wake.text).toContain(`hub worker show ${worker.id}`);
+    expect(wake.text).toContain(`hub worker max-time ${worker.id} 30m`);
     expect(wake.text).toContain(`hub worker log ${worker.id} --last 15`);
     expect(enqueued).toEqual([
       expect.objectContaining({
@@ -2775,6 +2776,7 @@ describe("Worker 最大时间（--max-time）超时静默唤醒项目经理", ()
     // Worker 本身继续运行不被打断，随后完成汇报正常送达 PM
     ledger.applyDriverEvent(sessionId, { type: "agent.text", uuid: "u-done", text: report("做完了", "超时但收尾完成"), at: now });
     ledger.applyDriverEvent(sessionId, { type: "turn.ended", ok: true, interrupted: false, messageIds: [taskId], durationMs: 50, at: now });
+    expect(ledger.isSystemMessageCurrent!(wake.id)).toBe(false);
     expect(workerLines().map((m) => [workerEventOf(m)?.event, workerEventOf(m)?.summary])).toContainEqual(["report", "超时但收尾完成"]);
   });
 

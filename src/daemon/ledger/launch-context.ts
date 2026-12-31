@@ -1,4 +1,4 @@
-import type { SessionId } from "../../shared/domain.ts";
+import type { AgentSessionRow, SessionId } from "../../shared/domain.ts";
 import type { LaunchContext } from "../../shared/ledger.ts";
 import type { AgentVendor } from "../../shared/vendors.ts";
 import { getAgentSession } from "../store/index.ts";
@@ -14,6 +14,7 @@ export function createLedgerLaunchContext(
   persona: LedgerPersona,
   projects: LedgerProjects,
   workers: LedgerWorkers,
+  point: (session: AgentSessionRow) => number | null,
   workerRoles?: Pick<LedgerWorkerRoles, "catalogForProject">,
 ) {
   const { pmRow, pmSession, personaRevision, reconcilePmMemoryIndex } = persona;
@@ -30,7 +31,7 @@ export function createLedgerLaunchContext(
     const project = activeProjectOf(pm.id);
     const roles = project !== null && workerRoles !== undefined ? workerRoles.catalogForProject(project.id) : [];
     return {
-      sessionId,
+      sessionId, handoverAt: point(session),
       role: session.role,
       conversationId: session.conversationId,
       pm: {

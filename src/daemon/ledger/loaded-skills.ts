@@ -1,4 +1,6 @@
+import { join } from "node:path";
 import { LRUCache } from "lru-cache";
+import { sessionLaunchDir } from "../../shared/paths.ts";
 import type { AgentSessionRow, ConversationId } from "../../shared/domain.ts";
 import type { DriverEvent } from "../../shared/driver.ts";
 import {
@@ -35,7 +37,7 @@ interface LoadedSkillRow {
 
 export type LedgerLoadedSkills = ReturnType<typeof createLedgerLoadedSkills>;
 
-export function createLedgerLoadedSkills(ctx: LedgerContext, skillFiles: SkillFiles) {
+export function createLedgerLoadedSkills(ctx: LedgerContext, skillFiles: SkillFiles, launchDir: string) {
   const { db, now } = ctx;
 
   const pending = new LRUCache<string, ToolCall>({ max: SKILL_LOAD_PENDING_TOOLS_MAX });
@@ -116,7 +118,7 @@ export function createLedgerLoadedSkills(ctx: LedgerContext, skillFiles: SkillFi
 
   const carryIn = (
     conversationId: ConversationId,
-    fromGeneration: number,
+    previous: AgentSessionRow,
     next: AgentSessionRow,
     options?: { vendorSwitch?: boolean },
   ): string | null => {
@@ -127,7 +129,7 @@ export function createLedgerLoadedSkills(ctx: LedgerContext, skillFiles: SkillFi
         WHERE conversation_id = ? AND generation = ?
         ORDER BY CASE WHEN source = 'user' THEN 0 ELSE 1 END, loaded_at DESC`,
       conversationId,
-      fromGeneration,
+      previous.generation,
     );
     const available: SkillIndexEntry[] = [];
     const missing: MissingSkillEntry[] = [];
@@ -135,8 +137,7 @@ export function createLedgerLoadedSkills(ctx: LedgerContext, skillFiles: SkillFi
     const catalog = rows.length === 0 ? null : skillFiles.catalog(next, { fresh: true });
 
     for (const row of rows) {
-      // Built-in product skills are written asynchronously on next's session.start and already linked in prompt.ts.
-      if (isBuiltinProductSkill(row.name)) continue;
+      if (isBuiltinProductSkill(row.name) && row.path === join(sessionLaunchDir(launchDir, previous.id), "skills", row.name, "SKILL.md")) continue;
       const skill = catalog?.byKey(row.skill_key) ?? catalog?.named(row.name) ?? null;
       if (skill === null) {
         missing.push({ name: row.name, path: row.path });

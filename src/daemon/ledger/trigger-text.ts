@@ -59,8 +59,13 @@ export function eventCheckNotice(event?: TriggerEvent): string {
   return event?.check ? "\n检查命令可读取有限的事件和历史资料，在项目主目录的只读沙箱中运行，能联网并可能使用本机登录权限。只使用可信命令，脚本文件可能变化。系统中断时可能漏查。" : "";
 }
 
+export function reportStatusNotice(event?: TriggerEvent): string {
+  if (!event?.status || (event.kind !== "report" && event.kind !== "before-worker-start")) return "";
+  return "\nWorkers who report in plain language provide no status. To count their reports, omit --status.";
+}
+
 export function triggerReceiptText(trigger: TriggerRecord, now: number): string {
-  if (trigger.event) return `已建触发器 #${trigger.id}“${trigger.name}”：${triggerSummaryText(trigger, now)}。${eventCheckNotice(trigger.event)}\n${HUB_HELP_ONLY_COMMANDS["trigger.test"]}`;
+  if (trigger.event) return `已建触发器 #${trigger.id}“${trigger.name}”：${triggerSummaryText(trigger, now)}。${eventCheckNotice(trigger.event)}${reportStatusNotice(trigger.event)}\n${HUB_HELP_ONLY_COMMANDS["trigger.test"]}`;
   const clock = triggerClockOf(trigger.command);
   const what = clock !== null
     ? "到点会把任务说明发到你的对话里"

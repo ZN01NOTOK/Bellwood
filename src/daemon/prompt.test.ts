@@ -18,7 +18,6 @@ import {
   defaultCapabilityPolicy,
   utf8Bytes,
   vendorSpec,
-  workerReportHeader,
   type AgentVendor,
   type SetupOutcome,
   type WorkerCapabilities,
@@ -112,44 +111,44 @@ describe("AGENTS.md note", () => {
       const expected = Boolean(vendorSpec(vendor).prompt.instructionFile);
       const base = projectContext();
       for (const prompt of [systemPromptOf({ ...base, pm: { ...base.pm, vendor } }, dir), workerPrompt({ ...workerContext(), vendor }, dir)]) {
-        expect(prompt.includes(AGENTS_NOTE), vendor).toBe(expected);
-        if (expected) expect(prompt.indexOf(AGENTS_NOTE)).toBeGreaterThan(prompt.indexOf(WORKSPACE_HEADING));
+        const pm = prompt.startsWith("You're");
+        const note = pm ? "Read `AGENTS.md`" : AGENTS_NOTE;
+        expect(prompt.includes(note), vendor).toBe(expected);
+        if (expected) expect(prompt.indexOf(note)).toBeGreaterThan(prompt.indexOf(pm ? "## Your workspace" : WORKSPACE_HEADING));
       }
     }
   });
 });
 
 describe("buildSystemPrompt: four sections in cache order", () => {
-  it("PM: identity, hub manual, workspace, memory, in that order", () => {
+  it("PM: identity, workspace, memory, in that order", () => {
     const prompt = buildSystemPrompt(pmSeat({ memory: { dir: "/m", resident: "- [rule] 先讨论再动手写代码。" } }), "claude", { cwd: dir, launchDir: "/data/state/launch/7" });
-    const headings = ["# 你在产品里的位置", `# ${hub} 能力说明书`, WORKSPACE_HEADING, "# 你的记忆"].map((h) => prompt.indexOf(h));
+    const headings = ["## Memory and reminders", "## Working with the user", "## The workbench", "## Your workspace", "## Standing memory"].map(h => prompt.indexOf(h));
     expect(headings.every((i) => i >= 0)).toBe(true);
     expect([...headings].sort((a, b) => a - b)).toEqual(headings);
     expect(prompt.trimEnd().endsWith("- [rule] 先讨论再动手写代码。")).toBe(true);
   });
 
-  it("two PMs on one vendor are byte-identical up to the workspace heading", () => {
-    for (const vendor of AGENT_VENDORS) {
-      const a = buildSystemPrompt(pmSeat(), vendor, { cwd: dir, launchDir: "/data/state/launch/7" });
-      const b = buildSystemPrompt(
-        pmSeat({ pm: { id: 2, name: "阿周" }, workspace: null, memory: { dir: "/data/state/pm-memory/2", resident: "- [rule] 回复用列表。" } }),
-        vendor,
-        { cwd: "/elsewhere", launchDir: "/data/state/launch/8" },
-      );
-      expect(prefixBefore(a, WORKSPACE_HEADING), vendor).toBe(prefixBefore(b, WORKSPACE_HEADING));
-      expect(prefixBefore(a, WORKSPACE_HEADING)).not.toContain("小林");
-      expect(prefixBefore(a, WORKSPACE_HEADING)).not.toContain("/data/state/launch/7");
-    }
-  });
-
-  it("the shared prefix is the identity section followed by the seat's hub manual", () => {
-    const prompt = buildSystemPrompt(pmSeat(), "claude", { cwd: dir });
-    expect(prefixBefore(prompt, WORKSPACE_HEADING)).toContain(renderHubManual("pm", "claude"));
-  });
-
-  it("the PM identity tells the PM that an image-size note in a user turn is a tool hint, not an upload", () => {
-    const prompt = buildSystemPrompt(pmSeat(), "claude", { cwd: dir });
-    expect(prefixBefore(prompt, WORKSPACE_HEADING)).toContain("只含 `[Image: original …]` 尺寸说明、没有文字和附件记录的用户轮次是工具提示，不是用户上传；有没有发图以账本附件记录为准。");
+  it.each(AGENT_VENDORS)("PM %s uses the project and effective threshold without binding it to the cache key", vendor => {
+    const seat = pmSeat();
+    const env = { cwd: dir, handoverAt: 321000 };
+    const prompt = buildSystemPrompt(seat, vendor, env);
+    expect(prompt).toContain("“foo” is your project");
+    expect(prompt).toContain("321000 tokens");
+    expect(buildSystemPrompt(seat, vendor, { cwd: dir, handoverAt: null })).not.toMatch(/\d+ tokens/);
+    expect(buildFingerprintPrompt(seat, vendor, env)).toBe(buildFingerprintPrompt(seat, vendor, { cwd: dir }));
+    expect(prompt).not.toMatch(/task.graph|orchestration|help graph|能力说明书/i);
+    expect(prompt).toContain("Verify uploads against the attachment records");
+    expect(prompt).toContain("【用户指定：…】");
+    expect(prompt).toContain("You can run commands directly when these instructions show you how.");
+    expect(prompt).toContain("If you're unsure what a command does or how to use it, check `hub help <command>`.");
+    expect(prompt).toContain("Before sending your first Worker, read `hub help worker start`.");
+    expect(prompt).toContain("Workers don't see your conversation with the user by default.");
+    expect(prompt).toContain("Add `--search` to `hub worker start`");
+    expect(prompt).toContain("Never use vendor subagents");
+    expect(prompt).toContain("Speak the user's language");
+    expect(prompt).toContain("Only the user's own words");
+    expect(prompt).toContain("Get permission");
   });
 
   it("a PM with empty memory stays within the 12,000-byte budget across all vendors, splits cleanly within agy's rule file budgets with full memory and role catalog, and requires hub ask for user choices", () => {
@@ -157,8 +156,8 @@ describe("buildSystemPrompt: four sections in cache order", () => {
       const base = projectContext();
       const prompt = systemPromptOf({ ...base, pm: { ...base.pm, vendor, persona: "" } }, dir, "/data/state/launch/7");
       expect(utf8Bytes(prompt), vendor).toBeLessThanOrEqual(12_000);
-      expect(prompt, vendor).toContain(`必须用 \`${hub} ask\` 挂卡，不要只在文字里问。`);
-      expect(prompt, vendor).toContain(`先用 \`${hub} search\` 查再答`);
+      expect(prompt).toContain("use `hub ask`");
+      expect(prompt).toContain("earlier conversations with `hub search`");
     }
 
     const entryPrefix = "- [rule] ";
@@ -195,8 +194,8 @@ describe("buildSystemPrompt: four sections in cache order", () => {
         { cwd: dir, launchDir: `${home}/.agent-hub/state/launch/3842` },
       );
 
-      const roleLine = fullPrompt.split("\n").find((line) => line.startsWith("- 可用 Worker 角色："))!;
-      expect(utf8Bytes(roleLine), home).toBeGreaterThan(WORKER_ROLE_CATALOG_MAX_BYTES - 32);
+      const roleLine = fullPrompt.split("\n").find((line) => line.startsWith("- Worker roles available"))!;
+      for (const role of fullRoles) expect(roleLine).toContain(role.name);
       expect(utf8Bytes(roleLine), home).toBeLessThanOrEqual(WORKER_ROLE_CATALOG_MAX_BYTES);
 
       const chunks = splitPromptForRules(fullPrompt);
@@ -215,28 +214,18 @@ describe("buildSystemPrompt: four sections in cache order", () => {
     }
   });
 
-  it("the PM workspace names the PM, the project folders, the memory directory, the task graph manual, and the orchestration guide", () => {
-    const workspace = buildSystemPrompt(pmSeat(), "claude", { cwd: dir, launchDir: "/data/state/launch/7" }).split(WORKSPACE_HEADING)[1]!;
-    for (const line of [
-      "- 你是项目经理“小林”。",
-      "- 项目：foo",
-      "- 说明：做一个记账小工具",
-      "- 主文件夹（工作目录）：/work/foo",
-      "  - /work/foo-docs",
-      "- 记忆目录：/data/state/pm-memory/1。记忆里提到的文件，不带前缀的路径在这个目录里，带 `shared:` 前缀的在 `shared/` 子目录（项目共享参考区），带 `repo:` 前缀的相对你的工作目录。",
-      "- 任务图手册：/data/state/launch/7/skills/fusa-task-graph/SKILL.md",
-      "- 编排参考：/data/state/launch/7/skills/bellwood-orchestration/SKILL.md",
-    ]) {
+  it("retains workspace data and memory references", () => {
+    const workspace = buildSystemPrompt(pmSeat(), "claude", { cwd: dir }).split("## Your workspace")[1]!;
+    for (const line of ["小林", "做一个记账小工具", "/work/foo", "/work/foo-docs", "/data/state/pm-memory/1", "shared:", "repo:"]) {
       expect(workspace).toContain(line);
     }
   });
 
   it("a seat without a workspace omits the project folder lines and tells PM how to bind a project", () => {
-    const workspace = buildSystemPrompt(pmSeat({ workspace: null }), "claude", { cwd: dir }).split(WORKSPACE_HEADING)[1]!;
-    expect(workspace).toContain(`- 还没有绑定项目：当前无法派 Worker 或建任务图，需要时请先用 \`${hub} project create\` 建项目或在网页绑定文件夹。`);
-    for (const gone of ["- 项目：", "主文件夹", "附加文件夹"]) expect(workspace).not.toContain(gone);
-    expect(workspace).toContain("- 记忆目录：");
-    expect(workspace).toContain(`运行 \`${hub} help graph\` 查看`);
+    const workspace = buildSystemPrompt(pmSeat({ workspace: null }), "claude", { cwd: dir }).split("## Your workspace")[1]!;
+    expect(workspace).toContain("hub project create");
+    expect(workspace).not.toMatch(/Working directory|Other writable folders|graph/);
+    expect(workspace).toContain("Memory folder");
     const worker = buildSystemPrompt({ kind: "worker", pm: { id: 1, name: "小林" }, workspace: null }, "claude", { cwd: dir });
     expect(worker.split(WORKSPACE_HEADING)[1]).not.toContain("主文件夹");
     const sideChat = buildSystemPrompt(
@@ -282,42 +271,6 @@ describe("buildSystemPrompt: four sections in cache order", () => {
     expect(prompt).not.toContain(`${hub} worker start`);
   });
 
-  it("identity leaves process to the project's own rule files and memory, explains runtime mechanics, and keeps the product contracts", () => {
-    const prompt = systemPromptOf(projectContext(), dir);
-    const identity = prompt.slice(0, prompt.indexOf(`# ${hub} 能力说明书`));
-    expect(identity).toContain(`你是 ${PRODUCT_NAME}（用户的本地 Agent 工作台）里的项目经理。`);
-    expect(identity).toContain("主对话是用户在这个项目里和你沟通的唯一长期窗口");
-    expect(identity).toContain("上下文满了会自动换代交接");
-    expect(identity).toContain("产品不替项目定流程");
-    expect(identity).toContain("`fusa:bellwood-orchestration`");
-    expect(identity).toContain("`【用户连发了 N 条】` 加编号，请逐条回应");
-    expect(identity).toContain("写前先查同题，优先原地更新");
-    expect(identity).toContain("能随时查到的信息不重复记");
-    expect(identity).toContain("**不用厂商自带的子代理**");
-    for (const tool of ["`Agent`", "`Task`", "`invoke_subagent`", "`spawn_agent`"]) expect(identity).toContain(tool);
-    expect(identity).toContain("![说明](/绝对/路径.png)");
-    for (const gone of ["# 怎么干活", "五步", "消耗 Token", "# 进度清单", "# 怎么记事情", "**为什么：**", "模式"]) {
-      expect(prompt, gone).not.toContain(gone);
-    }
-
-    for (const vendor of AGENT_VENDORS) {
-      const vendorPrompt = buildSystemPrompt(pmSeat(), vendor, { cwd: dir, launchDir: "/data/state/launch/7" });
-      expect(prefixBefore(vendorPrompt, `# ${hub} 能力说明书`), vendor).toContain("**精简记忆**");
-      const spec = vendorSpec(vendor);
-      if (spec.capabilities.skills === "native") {
-        expect(vendorPrompt, vendor).toContain(`\`${spec.prompt.skillNamePrefix ?? ""}bellwood-orchestration\``);
-      } else {
-        expect(vendorPrompt, vendor).toContain("可按需读「你的工作区」里的编排参考");
-      }
-    }
-  });
-
-  it("the PM manual carries the Worker report header and the user picks note that the daemon writes", () => {
-    const manual = renderHubManual("pm", "claude");
-    expect(manual).toContain(workerReportHeader(3, "修 X").replace("#3", "#编号").replace("修 X", "标题"));
-    expect(manual).toContain("【用户指定：…】");
-    expect(manual).toContain(`\`${hub} memory set --reason`);
-  });
 });
 
 describe("buildFingerprintPrompt", () => {
@@ -338,7 +291,7 @@ describe("buildFingerprintPrompt", () => {
   });
 
   it("uses the fixed memory directory from the test helper", () => {
-    expect(systemPromptOf(noProjectContext(), dir)).toContain(`- 记忆目录：${TEST_MEMORY_DIR}。`);
+    expect(systemPromptOf(noProjectContext(), dir)).toContain(`- Memory folder — ${TEST_MEMORY_DIR}.`);
   });
 });
 
@@ -390,7 +343,7 @@ describe("personaUpdateNote", () => {
 
       // Sections 1-2 cached prefix and fingerprint stay byte-identical.
       const basePrompt = buildSystemPrompt(pmSeat(), "claude", { cwd: dir });
-      expect(prompt.slice(0, prompt.indexOf("# 你的工作区"))).toBe(basePrompt.slice(0, basePrompt.indexOf("# 你的工作区")));
+      expect(prompt.slice(0, prompt.indexOf("## Your workspace"))).toBe(basePrompt.slice(0, basePrompt.indexOf("## Your workspace")));
       expect(buildFingerprintPrompt(seat, "claude", { cwd: dir })).toBe(buildFingerprintPrompt(pmSeat(), "claude", { cwd: dir }));
 
       // personaUpdateNote also strips expired [until] lines.
@@ -661,13 +614,12 @@ describe("准备命令（hub project setup，PR #47 审查后补的）", () => {
       expect(text).toContain("$SHELL");
       expect(text).toContain("AGENT_HUB_ROOT_PATH");
       expect(text).toContain("AGENT_HUB_WORKTREE_PATH");
-      expect(text).toContain("标准输入");
-      expect(text).toContain(`${SETUP_TIMEOUT_MS / 60_000} 分钟`);
-      expect(text).toContain("密钥");
+      expect(text).toContain("Empty input");
+      expect(text).toContain(`${SETUP_TIMEOUT_MS / 60_000} minute`);
+      expect(text).toContain("secrets");
     }
-    const manual = renderHubManual("pm", "claude");
-    expect(manual).toContain(`\`${hub} project create --folder <文件夹>\``);
-    expect(manual).toContain(`参数跑 \`${hub} help project\` 看`);
+    const manual = buildSystemPrompt(pmSeat(), "claude", { cwd: dir });
+    expect(manual).toContain("hub project setup");
     expect(manual).not.toContain(ENV_SETUP_ROOT_PATH);
   });
 });

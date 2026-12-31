@@ -19,8 +19,10 @@ describe("hub limits in help", () => {
       for (const command of rule.commands) {
         const spec = HUB_COMMAND_SPECS.find((s) => s.command === command)!;
         const usage = commandUsageFor(spec.action === undefined ? [spec.group] : [spec.group, spec.action]);
-        expect(usage, `${id} under ${command}`).toContain(hubLimitsHelpLine(command)!);
-        expect(usage, `${id} under ${command}`).toContain(`${rule.label} ${amount(rule)}`);
+        const rendered = command.startsWith("graph.") ? rule.label + " " + amount(rule)
+          : id + " " + (rule.unit === "bytes" ? amount(rule).replace("字节", "B") : rule.max + " " + rule.unit);
+        expect(usage, id).toContain(rendered);
+        expect(usage).toContain(hubLimitsHelpLine(command)!);
       }
     }
   });
@@ -28,23 +30,23 @@ describe("hub limits in help", () => {
   it("shows the limits the user hit in full hub help", () => {
     const sections = HUB_USAGE.split(/\n(?=  hub )/u);
     const of = (prefix: string) => sections.find((s) => s.startsWith(`  hub ${prefix}`)) ?? "";
-    expect(of("graph create")).toContain(`步骤 brief ${MAX_STEP_BRIEF_CHARS} 字`);
-    expect(of("graph patch")).toContain(`步骤 brief ${MAX_STEP_BRIEF_CHARS} 字`);
-    expect(of("graph finish")).toContain(`交付摘要 ${ROUTER_REPORT_SUMMARY_MAX_CHARS} 字`);
-    expect(of("router report")).toContain(`汇报摘要 ${ROUTER_REPORT_SUMMARY_MAX_CHARS} 字`);
-    expect(of("ask ")).toContain("上限：");
+    expect(commandUsageFor(["graph","create"])).toContain(`步骤 brief ${MAX_STEP_BRIEF_CHARS} 字`);
+    expect(commandUsageFor(["graph","patch"])).toContain(`步骤 brief ${MAX_STEP_BRIEF_CHARS} 字`);
+    expect(commandUsageFor(["graph","finish"])).toContain(`交付摘要 ${ROUTER_REPORT_SUMMARY_MAX_CHARS} 字`);
+    expect(of("router report")).toContain(`router.reportSummary ${ROUTER_REPORT_SUMMARY_MAX_CHARS} chars`);
+    expect(of("ask ")).toContain("Limits -");
   });
 
   it("states the stdin cap in the shared stdin note", () => {
-    const stdinNote = HUB_USAGE.split("\n").find((line) => line.startsWith("长文本用 --stdin"))!;
-    expect(stdinNote).toContain(`${HUB_LIMITS.stdin.label}最多 ${HUB_MAX_BODY_BYTES / 1024} KB`);
+    const stdinNote = HUB_USAGE.split("\n").find((line) => line.startsWith("Pass body text"))!;
+    expect(stdinNote).toContain(`up to ${HUB_MAX_BODY_BYTES / 1024} KB`);
   });
 });
 
 describe("system prompts stay unchanged", () => {
   it("adds no limit line to any seat's hub manual", () => {
     for (const prompt of AGENT_SEAT_KINDS.map((seat) => renderHubManual(seat, "claude"))) {
-      expect(prompt).not.toContain("上限：");
+      expect(prompt).not.toContain("Limits -");
       expect(prompt).not.toContain("提问背景");
       expect(prompt).not.toContain("交付摘要");
     }

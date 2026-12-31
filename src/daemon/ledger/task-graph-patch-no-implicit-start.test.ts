@@ -8,7 +8,7 @@ import type { ConversationId, PmId, SessionId, TaskGraph, TaskNode, WorkerId } f
 import { HUB_EXIT } from "../../shared/hub.ts";
 import { launchFingerprint } from "../../shared/launch.ts";
 import { MAX_GRAPH_NODES, MAX_STEP_BRIEF_CHARS, TASK_GRAPH_SKILL_MAX_BYTES } from "../../shared/limits.ts";
-import { taskGraphSkillBody, taskGraphSkillCatalogEntry, taskGraphSkillMarkdown } from "../../shared/task-graph-skill.ts";
+import { taskGraphSkillBody } from "../../shared/task-graph-skill.ts";
 import { AGENT_VENDORS } from "../../shared/vendors.ts";
 import { runHub } from "../../hub/cli.ts";
 import { parseCommand } from "../../hub/parse.ts";
@@ -376,8 +376,7 @@ describe("new behavior: separate graph.patch updateSteps from Worker dispatch (e
 
   it("S8, S9, S10: Task Graph manual and hub CLI help clearly separate updateSteps from dispatch within byte budgets", async () => {
     const body = taskGraphSkillBody();
-    const md = taskGraphSkillMarkdown();
-    expect(Buffer.byteLength(md, "utf8")).toBeLessThanOrEqual(TASK_GRAPH_SKILL_MAX_BYTES);
+    expect(Buffer.byteLength(body, "utf8")).toBeLessThanOrEqual(TASK_GRAPH_SKILL_MAX_BYTES);
 
     // Manual must explicitly state updateSteps does not auto-start waiting steps, while addSteps/doneSteps/skipSteps auto-advance.
     expect(body).toMatch(/updateSteps[^。\n]*不会自动(?:开工|启动)/u);
@@ -392,7 +391,8 @@ describe("new behavior: separate graph.patch updateSteps from Worker dispatch (e
 
     const startHelp = await invokeHub(["help", "worker", "start"]);
     expect(startHelp.code).toBe(HUB_EXIT.ok);
-    expect(startHelp.stdout).toMatch(/已有\s*brief[^。\n]*--title/u);
+    expect(startHelp.stdout).not.toContain("--node");
+    expect(body).toMatch(/已有\s*brief[^。\n]*--title/u);
 
     const indexHelp = await invokeHub(["help"]);
     expect(indexHelp.code).toBe(HUB_EXIT.ok);
@@ -565,11 +565,10 @@ describe("regression: unchanged graph.patch, slot, worker.start, and prompt-cach
   });
 
   it("R5: launch fingerprints stay invariant across all registered vendors", () => {
-    const skillEntry = taskGraphSkillCatalogEntry();
     for (const vendor of AGENT_VENDORS) {
       const ctx = projectContext({ pm: { ...projectContext().pm, vendor } });
-      const fp1 = launchFingerprint({ prompt: fingerprintPromptOf(ctx, "/work/app"), settings: "", skills: skillEntry });
-      const fp2 = launchFingerprint({ prompt: fingerprintPromptOf(ctx, "/work/app"), settings: "", skills: skillEntry });
+      const fp1 = launchFingerprint({ prompt: fingerprintPromptOf(ctx, "/work/app"), settings: "" });
+      const fp2 = launchFingerprint({ prompt: fingerprintPromptOf(ctx, "/work/app"), settings: "" });
       expect(fp1, vendor).toBe(fp2);
     }
   });

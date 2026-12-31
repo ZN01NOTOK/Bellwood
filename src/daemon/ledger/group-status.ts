@@ -27,7 +27,7 @@ export function changeStatus(db: Db, group: TaskGroup, status: "open" | "closed"
 }
 
 export function groupReminder(id: number) {
-  return `\nG${id} 最后一名 Worker 已收工，组仍未收工。`;
+  return `\nG${id} has no Workers left and is still open. If the job is done, run ${HUB_COMMAND} group set ${id} --status closed. Otherwise leave it open.`;
 }
 
 export function markLastEnd(db: Db, workerId: number) {

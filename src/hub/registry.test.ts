@@ -1,3 +1,4 @@
+import { parseCommand } from "./parse.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -91,7 +92,7 @@ describe("S1: progressive-disclosure help and exact scoping", () => {
   it("renders a compact index under 4 KB for bare hub help and full manual for hub help --all", async () => {
     const indexText = renderHelpIndex();
     expect(Buffer.byteLength(indexText, "utf8")).toBeLessThan(4_096);
-    expect(indexText).toContain("hub help <组>");
+    expect(indexText).toContain("hub help <group>");
     expect(indexText).toContain("hub help --all");
 
     const fullText = renderFullHelp();
@@ -117,8 +118,8 @@ describe("S1: progressive-disclosure help and exact scoping", () => {
     const workerStartRes = await invokeHub(["worker", "start", "--help"]);
     expect(workerStartRes.code).toBe(HUB_EXIT.ok);
     expect(workerStartRes.stdout).toContain("hub worker start");
-    expect(workerStartRes.stdout).not.toContain("hub search");
-    expect(workerStartRes.stdout).toContain("上限：");
+    expect(workerStartRes.stdout).toContain("--search");
+    expect(workerStartRes.stdout).toContain("Limits -");
 
     const graphCreateRes = await invokeHub(["help", "graph", "create"]);
     expect(graphCreateRes.code).toBe(HUB_EXIT.ok);
@@ -163,22 +164,22 @@ describe("S1: progressive-disclosure help and exact scoping", () => {
     expect(memHelp.code).toBe(HUB_EXIT.ok);
     expect(memHelp.stdout).toContain("- [rule]");
     expect(memHelp.stdout).toContain("- [index]");
-    expect(memHelp.stdout).toContain(`${MEMORY_UNTIL_MAX_DAYS} 天内`);
+    expect(memHelp.stdout).toContain(`${MEMORY_UNTIL_MAX_DAYS} days`);
     expect(memHelp.stdout).not.toContain("1 文件 1 条目");
-    expect(memHelp.stdout).toContain("启动时列文件名");
-    expect(memHelp.stdout).toContain("与角色共用的参考文件放 shared/，角色里用 shared:<文件> 引用");
+    expect(memHelp.stdout).toContain("Filenames appear at startup");
+    expect(memHelp.stdout).toContain("shared:<file>");
     expect(memHelp.stdout).not.toContain("\u2014");
-    expect(memHelp.stdout).toContain("分步缩减");
-    expect(memHelp.stdout).toContain("常驻记忆 8 KB");
+    expect(memHelp.stdout).toContain("shrink in stages");
+    expect(memHelp.stdout).toContain("memory.resident 8 KB");
     expect(memHelp.stdout).not.toContain("32 KB");
 
     const roleHelp = await invokeHub(["help", "role"]);
     expect(roleHelp.code).toBe(HUB_EXIT.ok);
-    expect(roleHelp.stdout).toContain("何时选用");
-    expect(roleHelp.stdout).toContain("不含括号");
-    expect(roleHelp.stdout).toContain("可用 shared:<文件> 引用项目经理 shared/ 下的只读参考文件");
+    expect(roleHelp.stdout).toContain("when to use");
+    expect(roleHelp.stdout).toContain("without parentheses");
+    expect(roleHelp.stdout).toContain("read-only shared references");
     expect(roleHelp.stdout).not.toContain("\u2014");
-    expect(roleHelp.stdout).toContain("活跃角色 12 个");
+    expect(roleHelp.stdout).toContain("role.count 12 items");
     expect(roleHelp.stdout).not.toContain("32 KB");
 
     const triggerHelp = await invokeHub(["help", "trigger"]);
@@ -224,6 +225,10 @@ describe("S2: actionable CLI usage errors and recovery suggestions", () => {
     const badFlag = await invokeHub(["worker", "start", "--tite", "hi"]);
     expect(badFlag.code).toBe(HUB_EXIT.usage);
     expect(badFlag.stderr).toContain("--title");
+
+    const searchTypo = await invokeHub(["worker", "start", "--serch"]);
+    expect(searchTypo.code).toBe(HUB_EXIT.usage);
+    expect(searchTypo.stderr).toContain("你是不是想写 --search");
 
     const badAskFlag = await invokeHub(["ask", "--foo"]);
     expect(badAskFlag.code).toBe(HUB_EXIT.usage);
@@ -294,4 +299,32 @@ describe("S11: shipped hub command hints match valid CLI commands", () => {
 
     expect(invalid, `found invalid hub subcommand hints: ${invalid.join(", ")}`).toEqual([]);
   });
+});
+
+it("covers every default PM command once and resolves each English help page offline", async () => {
+  const index = renderHelpIndex();
+  const entries = HUB_CLI_REGISTRY.filter(e => e.category !== "dispatch" && e.category !== "graph");
+  expect(entries).toHaveLength(44);
+  expect(index.split("\n").filter(line => line.startsWith("  "))).toHaveLength(entries.length);
+  expect(index + HUB_USAGE).not.toMatch(/\p{Script=Han}|\bgraph\b|--node/u);
+  for (const entry of entries) {
+    expect(index.split(entry.cli.padEnd(18) + " " + entry.summary), entry.id).toHaveLength(2);
+    const page = await invokeHub(["help", ...entry.cli.split(" ")]);
+    expect(page.code, entry.id).toBe(HUB_EXIT.ok);
+    expect(page.stdout).toContain(entry.usage);
+    expect(HUB_USAGE).toContain(entry.usage);
+  }
+});
+
+it("parses the displayed scenarios and rejects combining report counts", () => {
+  const examples = HUB_USAGE.split("\n").filter(line => /^  hub (?:worker start --title "|search (?:"|--at 11|--scope user --after 11)|trigger (?:add --name "|test --event report))/.test(line));
+  expect(examples).toHaveLength(11);
+  for (const line of examples) {
+    const args = [...line.matchAll(/"([^"]*)"|(\S+)/g)].slice(1).map(m => m[1] ?? m[2]!);
+    const parsed = parseCommand(args, {}, "/work/demo");
+    if (args.includes("--nth") || args.includes("--serial")) {
+      expect(parsed.body).not.toHaveProperty("event.status");
+      expect(() => parseCommand([...args, args.includes("--nth") ? "--serial" : "--nth", "2"], {}, "/work/demo")).toThrow(/--nth.*--serial/);
+    }
+  }
 });

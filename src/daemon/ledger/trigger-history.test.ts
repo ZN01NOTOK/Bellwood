@@ -371,3 +371,45 @@ it("keeps 30 delayed decisions separate and uses indexed range searches", () => 
   expect(plans[0]).toContain("task_group_history");
   expect(plans[1]).toContain("task_group_reports");
 });
+
+it("counts ordinary reports separately from structured problem reports", () => {
+  const a = start();
+  const parallel = start(a.group);
+  const plain = (id: number) => {
+    const input = f.begin(id);
+    f.emit(id, { type: "agent.text", uuid: "plain" + input, text: "I found a problem.", at: f.now() });
+    f.end(id);
+  };
+  const count = (filters: Partial<TriggerEvent>) => testTriggerHistory(f.db, pm, { kind: "report", ...filters }, a.group).matched;
+  plain(a.id);
+  plain(parallel.id);
+  f.hub("worker.send", { workerId: a.id, text: "Revise" });
+  plain(a.id);
+  expect(count({ nth: 2 })).toBe(1);
+  expect(count({ serial: 2 })).toBe(0);
+  expect(count({ status: "problem" })).toBe(0);
+  report(start(a.group), false, true);
+  expect(count({ serial: 2 })).toBe(1);
+  expect(count({ status: "problem" })).toBe(1);
+});
+
+it("warns only on setting a status filter", () => {
+  const event = { kind: "report", status: "problem" } as const;
+  const added = f.hub("trigger.add", { name: "Check", body: "Read", event });
+  expect(added.text).toContain("omit --status");
+  const triggerId = added.data.trigger.id;
+  expect(f.hub("trigger.edit", { triggerId, body: "Check" }).text).not.toContain("omit --status");
+  expect(f.hub("trigger.edit", { triggerId, event: { ...event, nth: 2 } }).text).toContain("omit --status");
+  expect(f.hub("trigger.edit", { triggerId, event: { kind: "report", nth: 2 } }).text).not.toContain("omit --status");
+});
+
+it("warns on serial pre-start status filters and leaves verified reviews alone", () => {
+  const event = { kind: "before-worker-start", serial: 2 } as const;
+  const added = f.hub("trigger.add", { name: "Compare", body: "Read", event: { ...event, status: "problem" } });
+  expect(added.text).toContain("omit --status");
+  const triggerId = added.data.trigger.id;
+  expect(f.hub("trigger.edit", { triggerId, event }).text).not.toContain("omit --status");
+  expect(f.hub("trigger.edit", { triggerId, event: { ...event, status: "done" } }).text).toContain("omit --status");
+  const review = { kind: "review-result", status: "problem" } as const;
+  expect(f.hub("trigger.add", { name: "Review", body: "Check", event: review }).text).not.toContain("omit --status");
+});

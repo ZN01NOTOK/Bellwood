@@ -5,10 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { sandboxAllowsPs } from "../sandbox-probes.ts";
 import { API_PATHS, CRASH_RECOVERY_NOTE, RESEND_NOTE, RESTART_RECOVERY_NOTE, isDeviceId, type Attachment, type QuotaResponse } from "../../src/shared/index.ts";
-import { AGENTS_NOTE, DEFAULT_PM_NAME } from "../../src/daemon/prompt.ts";
-import { renderHubManual } from "../../src/shared/hub-manual.ts";
-import { orchestrationSkillMarkdown } from "../../src/shared/orchestration-skill.ts";
-import { taskGraphSkillMarkdown } from "../../src/shared/task-graph-skill.ts";
+import { DEFAULT_PM_NAME } from "../../src/daemon/prompt.ts";
 import {
   Client,
   agentTexts,
@@ -114,19 +111,11 @@ describe("W5 组装 + 端到端", () => {
     const promptFile = argv[argv.indexOf("--append-system-prompt-file") + 1]!;
     expect(promptFile).toBe(join(launchDir, "prompt.md"));
     const prompt = readFileSync(promptFile, "utf8");
-    expect(prompt).toContain(`- 你是项目经理“${DEFAULT_PM_NAME}”。`);
-    // The workspace section names this session's built-in skills written by launch.ts.
-    const skillFile = join(launchDir, "skills", "fusa-task-graph", "SKILL.md");
-    const orchSkillFile = join(launchDir, "skills", "bellwood-orchestration", "SKILL.md");
-    expect(prompt).toContain(`- 任务图手册：${skillFile}`);
-    expect(prompt).toContain(`- 编排参考：${orchSkillFile}`);
-    expect(readFileSync(skillFile, "utf8")).toBe(taskGraphSkillMarkdown());
-    expect(readFileSync(orchSkillFile, "utf8")).toBe(orchestrationSkillMarkdown());
-    expect(argv[argv.indexOf("--plugin-dir") + 1]).toBe(join(launchDir, "claude-plugin"));
-    expect(prompt).toContain(renderHubManual("pm", "claude"));
-    expect(prompt).not.toContain("# 你的记忆");
-    // pm-home 里没有 CLAUDE.md：不加“先读 AGENTS.md”
-    expect(prompt).not.toContain(AGENTS_NOTE);
+    expect(prompt).toContain(`- Project manager — ${DEFAULT_PM_NAME}`);
+    expect(prompt).toContain("hub help worker start");
+    expect(prompt).not.toMatch(/fusa-task-graph|bellwood-orchestration|## Standing memory|AGENTS\.md/);
+    expect(existsSync(join(launchDir, "skills"))).toBe(false);
+    expect(argv).not.toContain("--plugin-dir");
     // 不限制 MCP：不带这两个参数，claude 按默认方式加载用户的连接器
     expect(argv).not.toContain("--strict-mcp-config");
     expect(argv).not.toContain("--mcp-config");

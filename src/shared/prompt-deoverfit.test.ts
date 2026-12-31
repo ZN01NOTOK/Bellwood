@@ -31,12 +31,8 @@ import {
   type WorkflowOverfitRuleId,
 } from "./prompt-policy.ts";
 import { REVIEW_CHECKLIST, parseReviewVerdict, type StoredReviewVerdict } from "./review.ts";
-import { orchestrationSkillMarkdown } from "./orchestration-skill.ts";
 import {
-  TASK_GRAPH_SKILL_DESCRIPTION,
   taskGraphSkillBody,
-  taskGraphSkillCatalogEntry,
-  taskGraphSkillMarkdown,
 } from "./task-graph-skill.ts";
 import { AGENT_VENDORS } from "./vendors.ts";
 import { WORKER_REPORT_FORMAT, parseWorkerReport } from "./worker.ts";
@@ -57,9 +53,8 @@ function collectShippedSurfaces(cwd: string): ShippedPromptSurface[] {
   const surfaces: ShippedPromptSurface[] = [
     { name: "router system prompt", text: buildRouterSystemPrompt() },
     { name: "project catalog prompt", text: buildCatalogSystemPrompt() },
-    { name: "bellwood-orchestration skill", text: orchestrationSkillMarkdown() },
-    { name: "task graph skill", text: taskGraphSkillMarkdown() },
-    { name: "task graph manual note", text: taskGraphManualNote(undefined, 1) },
+    { name: "task graph skill", text: taskGraphSkillBody() },
+    { name: "task graph manual note", text: taskGraphManualNote() },
     { name: "task graph create json hint", text: TASK_GRAPH_CREATE_JSON_HINT },
     { name: "task graph patch json hint", text: TASK_GRAPH_PATCH_JSON_HINT },
     { name: "review checklist", text: REVIEW_CHECKLIST },
@@ -104,7 +99,7 @@ describe("new behavior: shipped prompt de-overfitting (expected to fail before i
       for (const phrase of forbidden) {
         expect(prompt, `${vendor} should not contain "${phrase}"`).not.toContain(phrase);
       }
-      expect(prompt, `${vendor} must leave process to the project's rule files and memory`).toContain("产品不替项目定流程");
+      expect(prompt, `${vendor} must leave process to the project's rule files and memory`).toContain("Read the project conventions");
     }
   });
 
@@ -112,8 +107,7 @@ describe("new behavior: shipped prompt de-overfitting (expected to fail before i
     expect(TASK_GRAPH_CREATE_JSON_HINT).not.toContain('"review":true');
     expect(TASK_GRAPH_CREATE_JSON_HINT).not.toMatch(/"vendor"\s*:/u);
     expect(TASK_GRAPH_PATCH_JSON_HINT).not.toContain('"review"');
-    expect(TASK_GRAPH_SKILL_DESCRIPTION).not.toContain("加独立审查步骤");
-    expect(taskGraphManualNote(undefined, 1)).not.toContain("建图、改图、换人、审查的做法");
+    expect(taskGraphManualNote()).not.toContain("建图、改图、换人、审查的做法");
 
     const body = taskGraphSkillBody();
     for (const phrase of [
@@ -332,12 +326,10 @@ describe("regression: unchanged platform guarantees (must pass before and after 
       const fpBase = launchFingerprint({
         prompt: fingerprintPromptOf(baseCtx, cwd),
         settings: "",
-        skills: taskGraphSkillCatalogEntry(),
       });
       const fpEdited = launchFingerprint({
         prompt: fingerprintPromptOf(editedCtx, cwd),
         settings: "",
-        skills: taskGraphSkillCatalogEntry(),
       });
       expect(fpEdited, vendor).toBe(fpBase);
     }
@@ -347,8 +339,8 @@ describe("regression: unchanged platform guarantees (must pass before and after 
       persona: { text: "每次改动都先写方案。", bySelf: false },
     });
     expect(note).toContain("每次改动都先写方案。");
-    expect(taskGraphSkillMarkdown()).toBe(taskGraphSkillMarkdown());
-    expect(taskGraphSkillMarkdown()).not.toMatch(/\d{4}-\d{2}-\d{2}|\/launch\//u);
+    expect(taskGraphSkillBody()).toBe(taskGraphSkillBody());
+    expect(taskGraphSkillBody()).not.toMatch(/\d{4}-\d{2}-\d{2}|\/launch\//u);
   });
 
   it("R2: Worker report parser retains backward compatibility for legacy 9-field rows and optional review protocol", () => {
@@ -387,11 +379,11 @@ describe("regression: unchanged platform guarantees (must pass before and after 
     const cwd = makeTempDir();
     for (const vendor of AGENT_VENDORS) {
       const prompt = systemPromptOf(projectContext({ pm: { id: 1, name: "小林", vendor, persona: "" } }), cwd);
-      expect(prompt).toContain("**总助（Router） → 项目经理 → Worker**");
-      expect(prompt).toContain("`hub ask ");
-      expect(prompt).toContain("`hub memory set ");
-      expect(prompt).toContain("不用厂商自带的子代理");
-      expect(prompt).toContain("`hub models ");
+      expect(prompt).toContain("The Router gathers progress");
+      expect(prompt).toContain("`hub ask`");
+      expect(prompt).toContain("`hub memory set`");
+      expect(prompt).toContain("Never use vendor subagents");
+      expect(prompt).toContain("`hub models`");
       const workerPrompt = systemPromptOf({ ...workerContext(), vendor }, cwd);
       expect(workerPrompt).toContain("# 进度清单");
       expect(workerPrompt).toContain("不用厂商自带的子代理");
@@ -409,7 +401,7 @@ describe("regression: unchanged platform guarantees (must pass before and after 
     expect(STDIN_SHELL_NOTE).toContain("bash、zsh");
     expect(STDIN_SHELL_NOTE).toContain("PowerShell");
     for (const command of HUB_COMMANDS) {
-      expect(HUB_USAGE, command).toContain(`hub ${command.replace(".", " ")}`);
+      expect(command.startsWith("graph.") ? taskGraphSkillBody() : HUB_USAGE, command).toContain(`hub ${command.replace(".", " ")}`);
     }
   });
 

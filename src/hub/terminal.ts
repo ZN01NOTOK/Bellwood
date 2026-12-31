@@ -80,14 +80,14 @@ export function parseTerminalCommand({ group, action, rest, values, env, cwd }: 
 export const TERMINAL_CLI_ENTRIES: readonly HubCliEntry[] = [
   {
     id: "terminal.run",
-    category: "core",
+    category: "terminal",
     group: "terminal",
     action: "run",
     cli: "terminal run",
-    summary: "在独立终端跑命令（跨对话轮次保活）",
-    usage: `  ${hub} terminal run [--folder <文件夹>] [--wait <时长>] (--stdin | --text <命令>)
-                                                          在底部独立终端启动或复用交互 shell 跑命令（默认等 ${RUN_WAIT_S}s，最长 ${MAX_WAIT_S}s）；
-                                                          对话轮次结束或被打断后进程继续运行，用户在网页端可实时查看与接管`,
+    summary: "Keep a command open for browser login, confirmation or later turns",
+    usage: `  ${hub} terminal run [--folder <folder>] [--wait <duration>] (--stdin | --text <command>)
+  For browser login, pass the trusted sign-in command on stdin. Let the user take over and check progress with ${hub} terminal read.
+  Launch or reuse an interactive shell. The user can watch and take over in the web app. It survives turn boundaries and interruptions. Wait defaults to ${RUN_WAIT_S}s, maximum ${MAX_WAIT_S}s.`,
     allowedFlags: ["folder", "wait", "stdin", "text"],
     minPositionals: 0,
     maxPositionals: 0,
@@ -95,12 +95,13 @@ export const TERMINAL_CLI_ENTRIES: readonly HubCliEntry[] = [
   },
   {
     id: "terminal.read",
-    category: "core",
+    category: "terminal",
     group: "terminal",
     action: "read",
     cli: "terminal read",
-    summary: "读独立终端最近输出",
-    usage: `  ${hub} terminal read [--lines <行数>] [--wait <时长>]      读取独立终端最近输出（默认 ${TERMINAL_HUB_LINES_DEFAULT} 行；--wait 最多等 ${MAX_WAIT_S}s 新输出）`,
+    summary: "Read recent terminal output",
+    usage: `  ${hub} terminal read [--lines <count>] [--wait <duration>]
+  Defaults to ${TERMINAL_HUB_LINES_DEFAULT} lines. Wait up to ${MAX_WAIT_S}s for new output.`,
     allowedFlags: ["lines", "wait"],
     minPositionals: 0,
     maxPositionals: 0,
@@ -108,13 +109,13 @@ export const TERMINAL_CLI_ENTRIES: readonly HubCliEntry[] = [
   },
   {
     id: "terminal.send",
-    category: "core",
+    category: "terminal",
     group: "terminal",
     action: "send",
     cli: "terminal send",
-    summary: "向独立终端发输入或按键",
-    usage: `  ${hub} terminal send [--wait <时长>] (--stdin | --text <输入> | --key <${TERMINAL_HUB_KEYS.join("|")}>)
-                                                          向运行中的独立终端发送文本行或按键（只发回车用 --key enter，中断前台进程用 --key ctrl-c）`,
+    summary: "Send text or a key",
+    usage: `  ${hub} terminal send [--wait <duration>] (--stdin | --text <text> | --key <${TERMINAL_HUB_KEYS.join("|")}>)
+  Use --key enter for a newline or --key ctrl-c to interrupt.`,
     allowedFlags: ["wait", "stdin", "text", "key"],
     minPositionals: 0,
     maxPositionals: 0,
@@ -122,12 +123,13 @@ export const TERMINAL_CLI_ENTRIES: readonly HubCliEntry[] = [
   },
   {
     id: "terminal.end",
-    category: "core",
+    category: "terminal",
     group: "terminal",
     action: "end",
     cli: "terminal end",
-    summary: "关独立终端并回收子进程",
-    usage: `  ${hub} terminal end                                        关闭独立终端并回收其全部子进程（无运行中终端时幂等成功）`,
+    summary: "Close the terminal and stop its child processes",
+    usage: `  ${hub} terminal end
+  Safe to repeat.`,
     allowedFlags: [],
     minPositionals: 0,
     maxPositionals: 0,

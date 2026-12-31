@@ -41,14 +41,14 @@ const files = () => createSkillFiles({ launchDir, userHome, env: {} });
 const project = () => join(cwd, ".agents", "skills");
 
 describe("名单从哪些目录来", () => {
-  it("启动目录的产品技能、项目、全局、别家的全局目录都收；按名字找时先到先得", () => {
+  it("跳过旧内置技能，项目、全局、别家的全局目录都收；按名字找时先到先得", () => {
     skill(join(launchDir, "7", "skills"), "fusa-task-graph");
     skill(project(), "dup", "项目的");
     skill(join(userHome, ".agents", "skills"), "dup", "全局的");
     skill(join(userHome, ".claude", "skills"), "claude-only");
     skill(join(userHome, ".pi", "agent", "skills"), "pi-only");
     const catalog = files().catalog(session);
-    expect(catalog.named("fusa-task-graph")?.path).toBe(join(launchDir, "7", "skills", "fusa-task-graph", "SKILL.md"));
+    expect(catalog.named("fusa-task-graph")).toBeNull();
     expect(catalog.named("dup")?.path).toBe(join(project(), "dup", "SKILL.md"));
     expect(catalog.named("claude-only")).not.toBeNull();
     expect(catalog.named("pi-only")).not.toBeNull();
@@ -276,7 +276,7 @@ describe("atPath：工具参数里的路径", () => {
 
 describe("atPath：硬链也认（agy 的任务图手册硬链进 agy-rules/.agents/skills，agy 不跟软链）", () => {
   it("硬链到名单里的文件：认；名单里保留启动目录路径", () => {
-    const product = skill(join(launchDir, "7", "skills"), "fusa-task-graph");
+    const product = skill(project(), "local");
     const rules = join(launchDir, "7", "agy-rules", ".agents", "skills", "fusa-task-graph");
     mkdirSync(rules, { recursive: true });
     linkSync(product, join(rules, "SKILL.md"));

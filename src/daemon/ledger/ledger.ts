@@ -546,7 +546,6 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
   const userHome = options.userHome ?? homedir();
   const dataHome = options.dataHome ?? dirname(options.pmHomeRoot);
   const files = buildLedgerFiles(options, userHome, dataHome);
-  const taskGraphManual = (sessionId: SessionId) => taskGraphManualNote(files.launchDir, sessionId);
   const stopSettlement = createStopSettlement({
     hasPendingDriverEvents: (id) => driverEvents.hasPending(id),
     hasPendingTurnCompletions: (id) => completions.blocksSend(id),
@@ -638,7 +637,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     reconcileWorkerGraph: (workerId) => branches.reconcileWorkerGraph(workerId),
     log: options.log,
   });
-  const loadedSkills = createLedgerLoadedSkills(ctx, options.skillFiles ?? createSkillFiles({ launchDir: files.launchDir, userHome }));
+  const loadedSkills = createLedgerLoadedSkills(ctx, options.skillFiles ?? createSkillFiles({ launchDir: files.launchDir, userHome }), effectiveLaunchDir);
   const handover = createLedgerHandover(ctx, sessions, messages, persona, loadedSkills, {
     findTranscript: options.findTranscript, autoRenew: options.autoRenew, log: options.log,
     onHandoverClaimable: options.onHandoverClaimable, onHandoverAbort: options.onHandoverAbort,
@@ -664,8 +663,8 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     turnMaxTimeOf: workers.turnMaxTimeOf,
     isWorktreeCleaned: workers.isWorktreeCleaned,
   });
-  const hub = createLedgerHubCommands(ctx, persona, projects, workers, messages, triggers, workerView, router, taskGraphs, workerRoles, taskGraphManual, options.workerPlatform ?? process.platform);
-  const launch = createLedgerLaunchContext(db, persona, projects, workers, workerRoles);
+  const hub = createLedgerHubCommands(ctx, persona, projects, workers, messages, triggers, workerView, router, taskGraphs, workerRoles, taskGraphManualNote, options.workerPlatform ?? process.platform);
+  const launch = createLedgerLaunchContext(db, persona, projects, workers, handover.point, workerRoles);
   const { assertStart, init, ...capabilities } = createLedgerPmCapabilities(ctx);
 
   const createPm = (input: CreatePmInput): CreatePmResult =>

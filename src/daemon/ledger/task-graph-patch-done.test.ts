@@ -1,6 +1,6 @@
 import { isGraphReadyNotice } from "../../shared/pm-notice.ts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { HUB_USAGE } from "../../hub/usage.ts";
+import { commandUsageFor, HUB_USAGE } from "../../hub/usage.ts";
 import { TASK_GRAPH_CREATE_JSON_HINT, TASK_GRAPH_PATCH_JSON_HINT } from "../../shared/hub.ts";
 import { LedgerRequestError } from "../../shared/ledger.ts";
 import { MAX_GRAPH_GOAL_CHARS, MAX_STEP_BRIEF_CHARS, ROUTER_REPORT_SUMMARY_MAX_CHARS } from "../../shared/limits.ts";
@@ -111,7 +111,7 @@ describe("S5: atomic graph.patch with doneSteps and unified text limits", () => 
     const manual = taskGraphSkillBody();
     expect(manual).toContain(String(MAX_STEP_BRIEF_CHARS));
     expect(manual).toContain(String(ROUTER_REPORT_SUMMARY_MAX_CHARS));
-    expect(HUB_USAGE).toContain(String(MAX_STEP_BRIEF_CHARS));
+    expect(commandUsageFor(["graph", "patch"])).toContain(String(MAX_STEP_BRIEF_CHARS));
     expect(HUB_USAGE).toContain(String(ROUTER_REPORT_SUMMARY_MAX_CHARS));
     expect(TASK_GRAPH_CREATE_JSON_HINT).toContain("1500");
     expect(TASK_GRAPH_PATCH_JSON_HINT).toContain("doneSteps");

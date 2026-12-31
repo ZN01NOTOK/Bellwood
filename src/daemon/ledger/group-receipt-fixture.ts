@@ -3,7 +3,7 @@ import { listActions } from "../actions/index.ts";
 import { createLedger } from "./index.ts";
 import { workerOpsFixture } from "./test-helpers.ts";
 
-export const groupHint = "G1 最后一名 Worker 已收工，组仍未收工。";
+export const groupHint = "G1 has no Workers left and is still open. If the job is done, run hub group set 1 --status closed. Otherwise leave it open.";
 
 export function groupReceiptFixture() {
   const f = workerOpsFixture({ workerPlatform: "darwin" });

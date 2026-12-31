@@ -5,7 +5,7 @@ import { HUB_MANUAL, hubManualFor, renderHubManual, type HubCapability } from ".
 import { HUB_COMMAND } from "./names.ts";
 import { AGENT_VENDORS } from "./vendors.ts";
 
-const SEATS: readonly AgentSeatKind[] = AGENT_SEAT_KINDS;
+const SEATS: readonly AgentSeatKind[] = AGENT_SEAT_KINDS.filter(s => s !== "pm");
 const READ_ONLY_COMMAND = /\.(list|show|log)$|^(status|models|caps|search)$/;
 
 function seatMayCall(seat: AgentSeatKind, command: HubCommand): boolean {
@@ -118,68 +118,29 @@ describe("HUB_MANUAL completeness", () => {
         cap.seats.includes(seat) ? { ...cap, commands: cap.commands.filter((c) => c !== target) } : cap,
       );
 
-    expect(auditHubManual(dropCommand("memory.set", "pm"), HELP_ONLY_SET)).toContain("missing:pm:memory.set");
     expect(auditHubManual(dropCommand("trigger.list", "side_chat"), HELP_ONLY_SET)).toContain("missing:side_chat:trigger.list");
     expect(auditHubManual(dropCommand("checklist", "worker"), HELP_ONLY_SET)).toContain("missing:worker:checklist");
     expect(auditHubManual(dropCommand("status", "worker_readonly"), HELP_ONLY_SET)).toContain("missing:worker_readonly:status");
 
-    const triggerCommands = HUB_COMMANDS.filter((c) => commandGroup(c) === "trigger");
-    const hideTriggerGroup = HUB_MANUAL.filter((cap) => cap.id !== "trigger").map((cap) =>
-      cap.id === "progress" ? { ...cap, commands: cap.commands.filter((c) => commandGroup(c) !== "trigger") } : cap,
-    );
-    const hiddenHelpOnly = new Set<HubCommand>([...HELP_ONLY_SET, ...triggerCommands]);
-    expect(auditHubManual(hideTriggerGroup, hiddenHelpOnly)).toContain("hidden-group:pm:trigger");
-
     const duplicateStatus = HUB_MANUAL.map((cap) =>
       cap.id === "models" ? { ...cap, commands: [...cap.commands, "status" as const] } : cap,
     );
-    expect(auditHubManual(duplicateStatus, HELP_ONLY_SET)).toContain("duplicate:pm:status");
+    expect(auditHubManual(duplicateStatus, HELP_ONLY_SET)).toContain("duplicate:side_chat:status");
 
     const leakHelpOnly = HUB_MANUAL.map((cap) =>
-      cap.id === "ask" ? { ...cap, commands: [...cap.commands, "ask.list" as const] } : cap,
+      cap.id === "models" ? { ...cap, commands: [...cap.commands, "ask.list" as const] } : cap,
     );
-    expect(auditHubManual(leakHelpOnly, HELP_ONLY_SET)).toContain("help-only:ask:ask.list");
+    expect(auditHubManual(leakHelpOnly, HELP_ONLY_SET)).toContain("help-only:models:ask.list");
 
     const omitActionInUsage = HUB_MANUAL.map((cap) =>
-      cap.id === "trigger"
-        ? { ...cap, usage: (vendor: (typeof AGENT_VENDORS)[number]) => (vendor === "codex" ? `\`${HUB_COMMAND} trigger add|list|pause|resume\`` : cap.usage(vendor)) }
+      cap.id === "progress"
+        ? { ...cap, usage: (vendor: (typeof AGENT_VENDORS)[number]) => (vendor === "codex" ? `\`${HUB_COMMAND} worker list|show\`` : cap.usage(vendor)) }
         : cap,
     );
-    expect(auditHubManual(omitActionInUsage, HELP_ONLY_SET)).toContain("missing-action-usage:trigger:codex:trigger.remove");
+    expect(auditHubManual(omitActionInUsage, HELP_ONLY_SET)).toContain("missing-action-usage:progress:codex:worker.log");
   });
 
-  it("the rendered manual is byte-stable and only the graph entry depends on the vendor's skill support", () => {
-    for (const seat of SEATS) {
-      for (const vendor of AGENT_VENDORS) expect(renderHubManual(seat, vendor)).toBe(renderHubManual(seat, vendor));
-    }
-    const differing = new Set(AGENT_VENDORS.map((vendor) => renderHubManual("pm", vendor).replace(/\*\*任务图\*\*：[^\n]*/u, "")));
-    expect(differing.size).toBe(1);
-  });
-
-  it("requires PMs to use hub ask instead of only asking in text across every vendor", () => {
-    const rule = `必须用 \`${HUB_COMMAND} ask\` 挂卡，不要只在文字里问。`;
-    const ask = hubManualFor("pm").find((cap) => cap.id === "ask");
-    expect(ask?.when).toContain(rule);
-    for (const vendor of AGENT_VENDORS) {
-      expect(renderHubManual("pm", vendor), vendor).toContain(rule);
-    }
-  });
-
-  it("documents memory tags, resident/entry caps, startup filenames, and role selection in the PM manual", () => {
-    const pmManual = renderHubManual("pm", "claude");
-    expect(pmManual).toContain("8 KB");
-    expect(pmManual).toContain("400 B");
-    expect(pmManual).toContain("常驻正文可为空");
-    expect(pmManual).toContain("更新原条目");
-    expect(pmManual).toContain("`- [rule]`");
-    expect(pmManual).toContain("`- [index]`");
-    expect(pmManual).toContain("`- [until YYYY-MM-DD]`");
-    expect(pmManual).not.toContain("1 文件 1 条目");
-    expect(pmManual).toContain("启动时列文件名");
-    expect(pmManual).toContain("与角色共用的参考文件放 `shared/`，角色里用 `shared:<文件>` 引用");
-    expect(pmManual).toContain("有匹配角色时派活传 `--role <名>` 或步骤写 `role`");
-    expect(pmManual).not.toContain("上限：");
-    expect(pmManual).not.toContain("\u00b7");
-    expect(pmManual).not.toContain("\u2014");
+  it("keeps the PM manual out of all vendor prompts", () => {
+    for (const vendor of AGENT_VENDORS) expect(renderHubManual("pm", vendor)).toBe("");
   });
 });

@@ -506,3 +506,35 @@ describe("清理", () => {
     expect(db.all("SELECT * FROM loaded_skills")).toEqual([]);
   });
 });
+
+it("keeps a project skill even when it shares a retired built-in name", () => {
+  const path = skill("bellwood-orchestration", "User instructions");
+  read(firstSession, path);
+  expect(sectionOf(renew().preamble)).toContain(path);
+});
+
+it.each(["bellwood-orchestration", "fusa-task-graph"])("carries a relocated user skill named %s and reports it when missing", name => {
+  const original = skill(name, "Project");
+  userTurn(firstSession, "/" + name);
+  expect(rows()).toMatchObject([{ path: original, source: "user" }]);
+  rmSync(original);
+  const moved = skill(name, "Global", join(userHome, ".agents", "skills"));
+  expect(sectionOf(renew().preamble)).toContain(moved);
+  expect(rows()).toMatchObject([{ path: moved, generation: 2 }]);
+  rmSync(moved);
+  const missing = sectionOf(renew().preamble);
+  expect(missing).toContain("读不到了");
+  expect(missing).toContain(name);
+});
+
+it("does not substitute a same-name user skill for a retired managed file", () => {
+  const name = "fusa-task-graph";
+  const path = join(root, "launch", String(firstSession), "skills", name, "SKILL.md");
+  db.run(`INSERT INTO loaded_skills (conversation_id,skill_key,name,path,source,generation,loaded_at)
+    VALUES (?,?,?,?,'user',1,?)`, conversationId, path, name, path, now);
+  const replacement = skill(name, "Unrelated");
+  const section = sectionOf(renew().preamble);
+  expect(section).not.toContain(replacement);
+  expect(section).not.toContain(name);
+  expect(rows()).toMatchObject([{ path, generation: 1 }]);
+});

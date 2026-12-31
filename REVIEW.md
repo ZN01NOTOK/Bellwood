@@ -191,7 +191,7 @@ Seen in: #434, #573, #602
 
 ### Text shipped to agents holds in any project
 
-Trigger: `src/daemon/prompt.ts`, `src/daemon/router/prompt.ts`, `src/daemon/project-catalog/prompt.ts`, `src/daemon/handover/**`, `src/daemon/ledger/**`, `src/shared/hub-manual.ts`, `src/shared/review.ts`, `src/shared/orchestration-skill.ts`, `src/shared/task-graph-skill.ts`, `src/shared/worker.ts`, `src/hub/**`, `src/vendors/*/spec.ts`, `src/vendors/*/handover.ts`, `src/vendors/*/driver.ts`
+Trigger: `src/daemon/prompt.ts`, `src/daemon/router/prompt.ts`, `src/daemon/project-catalog/prompt.ts`, `src/daemon/handover/**`, `src/daemon/ledger/**`, `src/shared/hub-manual.ts`, `src/shared/review.ts`, `src/shared/task-graph-skill.ts`, `src/shared/worker.ts`, `src/hub/**`, `src/vendors/*/spec.ts`, `src/vendors/*/handover.ts`, `src/vendors/*/driver.ts`
 
 Check: Bellwood's own workflow steps and review rules leaked into the shipped prompts and skills, so read changed instructions as a user of another toolchain or of a project without git or CI. `src/prompt-portability.test.ts` catches known names and commands, not an unstated prerequisite.
 

@@ -72,5 +72,5 @@ export function createHandoverPolicy(ctx: LedgerContext, sessions: LedgerSession
   )) {
     if ((row.context ?? 0) >= (override() ?? handoverPoint(ctx, row.vendor) ?? Infinity)) queue.add(row.id);
   }
-  return { queue, reached, setHandoverThreshold };
+  return { point, queue, reached, setHandoverThreshold };
 }

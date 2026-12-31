@@ -71,7 +71,7 @@ async function pipeIntoHub(ledger: FakeHubLedger, env: NodeJS.ProcessEnv, label:
 }
 
 describe.runIf(process.platform === "win32")("Windows PowerShell 5.1 pipes a here-string body into hub.exe", () => {
-  it("the PowerShell example in hub help delivers Chinese text intact, and dropping its encoding line does not", { timeout: 60_000 }, async () => {
+  it("the PowerShell example in hub help delivers a Chinese body intact, and dropping its encoding line does not", { timeout: 60_000 }, async () => {
     const { ledger, env } = await startHub();
     const version = await windowsPowerShell("\"$($PSVersionTable.PSVersion) $($PSVersionTable.PSEdition) $($OutputEncoding.WebName)\"", env);
     report(`powershell.exe version, edition, default $OutputEncoding: ${version.stdout.trim()}`);
@@ -80,14 +80,14 @@ describe.runIf(process.platform === "win32")("Windows PowerShell 5.1 pipes a her
 
     const documented = await pipeIntoHub(ledger, env, "help example", script);
     const withEmoji = await pipeIntoHub(ledger, env, "help example, multi-line body with emoji", script.replace(body, multiline));
-    const withoutEncoding = await pipeIntoHub(ledger, env, "help example without the encoding line", script.replace(`${POWERSHELL_UTF8_PIPE}; `, ""));
+    const withoutEncoding = await pipeIntoHub(ledger, env, "help example without the encoding line", script.replace(body, multiline).replace(`${POWERSHELL_UTF8_PIPE}; `, ""));
 
     expect(version.stdout.trim()).toMatch(/^5\.1\.\S+ Desktop /u);
-    expect(body).toMatch(/[\u3400-\u9fff]/u);
+    expect(multiline).toMatch(/[\u3400-\u9fff]/u);
     expect(documented.status, documented.stderr).toBe(0);
     expect(documented.task).toBe(body);
     expect(withEmoji.status, withEmoji.stderr).toBe(0);
     expect(withEmoji.task).toBe(multiline);
-    expect(withoutEncoding.task).not.toBe(body);
+    expect(withoutEncoding.task).not.toBe(multiline);
   });
 });

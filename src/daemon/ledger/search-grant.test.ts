@@ -180,7 +180,7 @@ it.skipIf(process.platform === "win32")("lets the real CLI follow evidence acros
     const first = post("字号先用 18");
     const last = post("字号改回 16");
     take(first, last);
-    expect(await cli(pm, ["help", "worker", "start"])).toContain("核对原话和后续改口");
+    expect(await cli(pm, ["help", "worker", "start"])).toContain("Quote the wording and message IDs");
     const plain = ledger.hubCall(pm, "worker.start", { title: "plain", task: "hub search --search", noWorktree: true }).data.worker;
     const normal = workerSessionOf(plain.id).id;
     expect(render(ledger, normal, brief(normal)).text).toBe(ledger.getMessage(brief(normal))!.text);

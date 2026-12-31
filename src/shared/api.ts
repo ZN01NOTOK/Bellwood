@@ -238,6 +238,7 @@ export interface ConversationSnapshot {
   turns?: readonly TurnSummary[];
   workerId?: WorkerId;
   workerEnded?: boolean;
+  endState?: import("./task-groups.ts").WorkerEndState;
   workerLine?: WorkerLineSummary;
   workerBranch?: string | null;
   progress?: WorkerProgress;
@@ -613,7 +614,7 @@ export interface ChangeDataMap {
   };
   "folders.updated": { projectId: ProjectId; folders: ProjectFolder[] };
   "conversation.created": { conversation: Conversation; workerId?: WorkerId; workerKind?: WorkerKind; workerGroup?: string; taskGroup?: TaskGroup; workerWorkspace?: WorkerWorkspace };
-  "conversation.purged": { conversationId: ConversationId; purgedAt: number };
+  "conversation.purged": { conversationId: ConversationId; purgedAt: number; endState?: import("./task-groups.ts").WorkerEndState };
   "session.created": { session: SessionState };
   "trigger.updated": { trigger: TriggerRecord };
   "trigger.removed": { triggerId: TriggerId };
@@ -629,7 +630,7 @@ export interface ChangeDataMap {
   "task_graph.created": { graph: TaskGraph };
   "task_graph.updated": { graph: TaskGraph };
   "turn.updated": { turn: TurnSummary };
-  "worker.ended": { conversationId: ConversationId; workerId: WorkerId; pmId: PmId; endedAt: number };
+  "worker.ended": { conversationId: ConversationId; workerId: WorkerId; pmId: PmId; endedAt: number; endState?: import("./task-groups.ts").WorkerEndState };
 }
 
 export type Change = {
@@ -896,6 +897,7 @@ export type CompletedWorkItem =
       taskGroup?: TaskGroup;
       title: string;
       outcome: import("./task-groups.ts").WorkerEndOutcome;
+      endState?: import("./task-groups.ts").WorkerEndState;
       finishedAt: number;
       prUrl: string | null;
     };

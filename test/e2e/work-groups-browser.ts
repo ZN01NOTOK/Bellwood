@@ -366,7 +366,7 @@ async function flags(t: TestContext, browser: Browser, dir: string, theme: "dark
   await mark(live, "waiting");
   assert.match(await live.ariaSnapshot(), /Flagged for PM/);
   await prior.waitFor();
-  assert.equal(await prior.locator("[data-mark=done]").count(), 0);
+  await mark(prior, "done");
   await live.press("Enter");
   await page.waitForURL(url => url.hash === "#/w/" + ids.conversation);
   await mark(panel(page).locator("header"), "waiting");
@@ -388,7 +388,7 @@ async function flags(t: TestContext, browser: Browser, dir: string, theme: "dark
   await search(page).fill("trial");
   await mark(live, "waiting");
   await prior.waitFor();
-  assert.equal(await prior.locator("[data-mark=done]").count(), 0);
+  await mark(prior, "done");
 }
 
 async function liveEvidence(t: TestContext, browser: Browser, dir: string) {
@@ -675,7 +675,7 @@ async function listStates(t: TestContext, browser: Browser, dir: string) {
     if (touch) await group.tap();
     else await group.click();
     await mark(row(page, "worker:" + running), "working");
-    await mark(row(page, "worker:" + ids.c), "error");
+    await mark(row(page, "worker:" + ids.c), "done");
     await mark(row(page, "worker:" + ids.a), "done");
     await scan(page, name + "-members");
     await page.close();
@@ -1026,7 +1026,7 @@ async function matrix(t: TestContext, browser: Browser, dir: string) {
     await review.waitFor();
     await review.scrollIntoViewIfNeeded();
     const before = await offset(page, "worker:" + ids.c);
-    await mark(review, "error");
+    await mark(review, "done");
     await scan(page, "deep-" + suffix);
     await review.click();
     await panel(page).getByRole("button", { name: "View reports" }).waitFor();
@@ -1394,13 +1394,9 @@ async function legacyEvidence(t: TestContext, browser: Browser, dir: string) {
   const page = await open(t, browser, f);
   const legacy = (index: number) => row(page, "worker:" + (f.ids.legacy! - 2 + index));
   const check = async () => {
-    await mark(legacy(0), "error");
-    assert.match(await legacy(0).ariaSnapshot(), /Review failed/);
-    for (const i of [0, 1, 2]) {
-      await legacy(i).waitFor();
-      assert.equal(await legacy(i).locator("[data-mark=done]").count(), i === 1 ? 1 : 0);
-      assert.equal(await legacy(i).locator("[data-mark=error]").count(), i === 0 ? 1 : 0);
-    }
+    // The verdict of a review stays in its report.
+    for (const i of [0, 1, 2]) await mark(legacy(i), i === 2 ? "cancelled" : "done");
+    assert.doesNotMatch(await legacy(0).ariaSnapshot(), /Review/);
   };
   assert.equal(await button(page, /Side discussion/).count(), 0);
   await done(page).click();
@@ -1408,7 +1404,7 @@ async function legacyEvidence(t: TestContext, browser: Browser, dir: string) {
   assert.match(await legacy(2).innerText(), /Cancelled/);
   const side = button(page, /Side discussion/);
   await side.waitFor();
-  assert.equal(await side.locator("[data-mark]").count(), 0);
+  await mark(side, "done");
   await shot(page, "legacy");
   await page.setViewportSize({ width: 320, height: 800 });
   await check();

@@ -4,25 +4,15 @@ import { formatTime } from "../../../format.ts";
 import { MINUTE_TICK_MS } from "../../../limits.ts";
 import { formatDuration } from "../../../step-labels.ts";
 import type { TargetState } from "../../../ui/status-glyphs.tsx";
-import { reportStatus } from "../../../worker-facts.ts";
 
 export interface WorkerLine {
-  readonly state?: TargetState;
+  readonly state: TargetState;
   readonly end: string;
-}
-
-/** How a Worker's row looks from what the message itself recorded. */
-function recordedWorkerLine(line: WorkerMessageMeta, at: number): WorkerLine {
-  const failure = line.event === "turn_failed" || line.event === "worktree_failed" ? line.event : undefined;
-  const status = reportStatus(line, failure, line.completedStep ? "done" : undefined);
-  if (status === "failed") return { state: "error", end: formatTime(at) };
-  if (status === "flagged") return { state: "waiting", end: "Waiting" };
-  return { ...(status === "done" ? { state: "done" as const } : {}), end: formatTime(at) };
 }
 
 const elapsed = (ms: number): string => formatDuration(ms < MINUTE_TICK_MS ? ms : Math.floor(ms / MINUTE_TICK_MS) * MINUTE_TICK_MS);
 
-/** What the Worker does now, and not what it did when the message came. The recorded result stands in while nothing is known. */
+/** What the Worker does now, and not what it did when the message came. While its conversation is not loaded, only a failure that the message itself is about is certain. */
 export function workerLineOf(line: WorkerMessageMeta, at: number, now: WorkerNow, clock: number): WorkerLine {
   switch (now.state) {
     case "working":
@@ -32,10 +22,13 @@ export function workerLineOf(line: WorkerMessageMeta, at: number, now: WorkerNow
     case "failed":
       return { state: "error", end: formatTime(now.at ?? at) };
     case "done":
-      return { state: "done", end: formatTime(now.at ?? at) };
+    case "cancelled":
+      return { state: now.state, end: formatTime(now.at ?? at) };
     case "ended":
-      return { end: formatTime(now.at ?? at) };
-    default:
-      return recordedWorkerLine(line, at);
+      return { state: "ended", end: formatTime(at) };
+    case "open":
+      return { state: "notDone", end: formatTime(at) };
+    case "unknown":
+      return { state: line.event === "turn_failed" || line.event === "worktree_failed" ? "error" : "notDone", end: formatTime(at) };
   }
 }

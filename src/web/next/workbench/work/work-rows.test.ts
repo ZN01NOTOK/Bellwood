@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import type { GroupEvent, GroupMember, WorkPage } from "../../../../shared/task-groups.ts";
+import type { GroupEvent, GroupMember, GroupReport, WorkPage } from "../../../../shared/task-groups.ts";
 import type { WorkerEntry } from "../../../selectors.ts";
 import { liveOf, memberOf, reportOf } from "../../../test-work-window.ts";
 import { activeLines, homeLines } from "./group-order.ts";
@@ -30,7 +30,7 @@ it.each<[string, Partial<GroupMember>, object]>([
 });
 
 it("claims nothing for an activity that is not known", () => {
-  expect(activeFact(memberOf(1, { activity: null }))).toEqual({ end: "Active", rank: 4, timed: false });
+  expect(activeFact(memberOf(1, { activity: null }))).toEqual({ state: "notDone", end: "Active", rank: 4, timed: false });
 });
 
 it("follows the live list, unless that says the Worker is over before the group does", () => {
@@ -40,20 +40,35 @@ it("follows the live list, unless that says the Worker is over before the group 
   expect(activeFact(null, liveOf(member, GROUP, { tone: "danger" }))).toMatchObject({ state: "error", end: "Failed" });
 });
 
-it("checks a Worker that says its work is done, and none that gave up, failed or was cancelled", () => {
-  const ended = (over: Partial<GroupMember>) => endedFact(memberOf(1, { status: "ended", endedAt: at(24, 14, 32), ...over }), NOW);
-  expect(ended({ latestReport: report, outcome: "ended" })).toEqual({ end: "14:32" });
-  expect(ended({ latestReport: report, outcome: "cancelled" })).toEqual({ end: "Cancelled" });
-  expect(ended({ latestReport: report })).toEqual({ state: "done", end: "14:32" });
-  expect(ended({ latestReport: { ...report, reportedCommit: "7c1e0f4" } })).toEqual({ state: "done", end: "14:32" });
-  expect(ended({ latestReport: { ...report, reportedVerdict: "PASS" } })).toEqual({ state: "done", end: "14:32" });
-  expect(ended({ latestReport: { ...report, reportedVerdict: "FAIL" } })).toEqual({ state: "error", end: "Review failed" });
-  expect(ended({ latestReport: { ...report, status: "problem" } })).toEqual({ end: "14:32" });
-  expect(ended({ latestReport: report, failure: "turn_failed" })).toEqual({ state: "error", end: "Turn failed" });
-  expect(overFact(report, undefined, "cancelled", "14:32")).toEqual({ end: "Cancelled" });
-  expect(ended({})).toEqual({ end: "14:32" });
-  expect(ended({ latestReport: { ...report, status: "gave_up" }, outcome: "failed" })).toEqual({ state: "error", end: "Gave up" });
-  expect(ended({ endedAt: at(23, 9, 5) })).toEqual({ end: "Yesterday" });
+it("shows how the ledger says a Worker ended, and says why only when that was a failure", () => {
+  const fact = { sha: "a".repeat(40), verification: "verified", reason: null, checkedAt: 1 } as const;
+  const ended = (endState: GroupMember["endState"], over: Partial<GroupReport> | null = {}, more: Partial<GroupMember> = {}) =>
+    endedFact(memberOf(1, { status: "ended", endedAt: at(24, 14, 32), endState, latestReport: over && { ...report, ...over }, ...more }), NOW);
+  for (const over of [null, {}, { status: "gave_up" }, { reportedVerdict: "FAIL" }] as const) {
+    expect(ended("done", over)).toEqual({ state: "done", end: "14:32" });
+    expect(ended("cancelled", over)).toEqual({ state: "cancelled", end: "Cancelled" });
+    expect(ended(undefined, over, { outcome: "done" })).toEqual({ state: "ended", end: "14:32" });
+  }
+  expect(ended("failed", { reportedVerdict: "FAIL", reviewFact: fact })).toEqual({ state: "error", end: "Failed" });
+  expect(ended("failed", { reportedVerdict: "FAIL", status: "gave_up" })).toEqual({ state: "error", end: "Gave up" });
+  expect(ended("failed", {}, { failure: "turn_failed" })).toEqual({ state: "error", end: "Turn failed" });
+  expect(ended("done", {}, { endedAt: at(23, 9, 5) })).toEqual({ state: "done", end: "Yesterday" });
+  // An older computer says nothing of the end, but a side chat has no assignment to hand back.
+  expect(overFact({ workerKind: "side_chat" }, "14:32")).toEqual({ state: "done", end: "14:32" });
+});
+
+it("has a mark for every Worker, whatever its record says", () => {
+  const facts = [undefined, ...(["pending", "verified", "invalid", "unavailable", "superseded"] as const).map((verification) => ({ sha: "a", verification, reason: null, checkedAt: null }))];
+  const reports = [null, ...([null, "done", "problem", "gave_up", "unformatted"] as const).flatMap((status) => [null, "", "Fixed"].flatMap((summary) =>
+    [null, "PASS", "FAIL"].flatMap((verdict) => facts.map((reviewFact): GroupReport => ({ ...report, status, summary, reportedVerdict: verdict as GroupReport["reportedVerdict"], reviewFact })))))];
+  const marks = new Set<string | undefined>();
+  for (const latestReport of reports) {
+    for (const failure of [undefined, "turn_failed", "worktree_failed"] as const) {
+      for (const endState of [undefined, "done", "cancelled", "failed"] as const) marks.add(endedFact({ latestReport, failure, endState, endedAt: null }, NOW).state);
+      for (const activity of [null, "idle", "working", "preparing", "background", "stopping"] as const) marks.add(activeFact(memberOf(1, { latestReport, failure, activity })).state);
+    }
+  }
+  expect(marks).toEqual(new Set(["done", "error", "cancelled", "waiting", "working", "notDone", "ended"]));
 });
 
 it("writes a time by how far back it is", () => {

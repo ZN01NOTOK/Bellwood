@@ -15,6 +15,7 @@ import { activeStop, latestStop, noSuchStop, resumeStopIn, workerStoppedConflict
 import { enqueueSystemWakeupIn } from "../system-wakeups.ts";
 import { lastGroupEndIn } from "../task-groups.ts";
 import { recordWorkerEnded } from "../completed-work.ts";
+import { endStateOf } from "../worker-result.ts";
 import { toWorkerRecord } from "../rows.ts";
 import type { WorkerDbRow } from "../rows.ts";
 import { idle } from "../sessions.ts";
@@ -33,10 +34,11 @@ import type { PmCaller, WorkersCtx } from "./types.ts";
 
 export type EndedWorker = { groupNote: string; ended: WorkerDbRow; interrupted: boolean; nodeNote: string | null; queueNext: QueueHandoff | null };
 
-export function pushWorkerEndedIn(p: Pending, worker: Pick<WorkerDbRow, "id" | "worker_conversation_id" | "pm_id">, endedAt: number): void {
+/** Call it once the line of the end is written, which the result is read from. */
+export function pushWorkerEndedIn(w: WorkersCtx, p: Pending, worker: Pick<WorkerDbRow, "id" | "worker_conversation_id" | "pm_id">, endedAt: number): void {
   p.changes.push({
     type: "worker.ended",
-    data: { conversationId: worker.worker_conversation_id, workerId: worker.id, pmId: worker.pm_id, endedAt },
+    data: { conversationId: worker.worker_conversation_id, workerId: worker.id, pmId: worker.pm_id, endedAt, endState: endStateOf(w.db, worker.id) },
   });
 }
 
@@ -47,7 +49,6 @@ export function endWorkerIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, opts
   const t = w.now();
   w.db.get("UPDATE workers SET status = 'ended', updated_at = ? WHERE id = ? RETURNING id", t, worker.id);
   recordWorkerEnded(w.db, { id: worker.id, pmId: worker.pm_id }, t);
-  pushWorkerEndedIn(p, worker, t);
   w.sandboxApprovals.revokeForWorkerIn(p, worker.id);
   w.appApprovals.store.revokeForWorkerIn(p, worker.id);
   const ended = workerRow(w, worker.id)!;
@@ -62,6 +63,7 @@ export function endWorkerIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, opts
     deliver: opts.sandboxRejection ?? null,
     endPurpose: opts.sandboxRejection !== undefined ? "sandbox_rejected" : lastInGroup ? "empty_group" : undefined,
   });
+  pushWorkerEndedIn(w, p, worker, t);
   const nodeNote = opts.notifyGraph === false ? null : (w.options.taskGraphs?.onWorkerEndedIn(p, ended.id) ?? null);
   return { ended, interrupted, nodeNote, groupNote, queueNext: advanceQueueIn(w, p, ended) };
 }
@@ -329,7 +331,6 @@ export function endOpenWorkersIn(w: WorkersCtx, p: Pending, pmId: PmId): void {
     clearEndedSessionIn(w, p, session);
     w.db.get("UPDATE workers SET status = 'ended', updated_at = ? WHERE id = ? RETURNING id", t, worker.id);
     recordWorkerEnded(w.db, { id: worker.id, pmId: worker.pm_id }, t);
-    pushWorkerEndedIn(p, worker, t);
     w.db.run("UPDATE agent_sessions SET status = 'ended', updated_at = ? WHERE id = ? AND status != 'ended'", t, session.id);
     w.sandboxApprovals.revokeForWorkerIn(p, worker.id);
     w.appApprovals.store.revokeForWorkerIn(p, worker.id);
@@ -338,6 +339,7 @@ export function endOpenWorkersIn(w: WorkersCtx, p: Pending, pmId: PmId): void {
     w.sessions.updateLive(p, session.id, idle);
     cancelQueuedWorkerPmNoticesIn(w, p, ended);
     insertLine(w, p, ended, { event: "ended", status: null, summary: null, turnMessageId: null, deliver: null });
+    pushWorkerEndedIn(w, p, worker, t);
     w.options.taskGraphs?.onWorkerEndedIn(p, ended.id);
   }
 }

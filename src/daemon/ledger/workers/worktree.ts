@@ -316,7 +316,6 @@ function worktreeCreateFailedIn(w: WorkersCtx, p: Pending, workerId: WorkerId, e
   const t = w.now();
   w.db.run("UPDATE workers SET status = 'ended', updated_at = ? WHERE id = ?", t, worker.id);
   recordWorkerEnded(w.db, { id: worker.id, pmId: worker.pm_id }, t);
-  pushWorkerEndedIn(p, worker, t);
   lastGroupEndIn(w, p, worker.id, worker.pm_id);
   w.sandboxApprovals.revokeForWorkerIn(p, worker.id);
   w.appApprovals.store.revokeForWorkerIn(p, worker.id);
@@ -337,6 +336,7 @@ function worktreeCreateFailedIn(w: WorkersCtx, p: Pending, workerId: WorkerId, e
     turnMessageId: null,
     deliver: graphDeliver ?? deliver,
   });
+  pushWorkerEndedIn(w, p, worker, t);
   const task = w.db.get<{ id: number }>("SELECT id FROM messages WHERE dedupe_key = ?", taskDedupeKey(worker.id));
   if (task !== undefined) w.messages.transition(p, task.id, "failed", error);
   if (w.ctx.workerExit?.gate.slotOf(workerId)) stopQueued(w, p, worker);

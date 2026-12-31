@@ -11,9 +11,9 @@ import { graphDeliveryOf, nodeWorkStatusOf, stepStatusDetailLabelOf, WORK_STATUS
 import type { WorkStatus } from "../../../work-status.ts";
 import type { RowFact } from "./work-rows.ts";
 
-const STATES: Readonly<Record<WorkStatus, TargetState | undefined>> = {
+const STATES: Readonly<Record<WorkStatus, TargetState>> = {
   waiting: "needsYou", running: "working", flagged: "waiting", waiting_pm: "waiting", failed: "error", done: "done",
-  pending: undefined, skipped: undefined, cancelled: undefined,
+  pending: "notDone", skipped: "skipped", cancelled: "cancelled",
 };
 /** Their mark says it all. */
 const PLAIN: ReadonlySet<WorkStatus> = new Set(["waiting", "running", "done"]);

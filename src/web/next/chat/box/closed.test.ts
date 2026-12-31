@@ -45,9 +45,9 @@ describe("a Worker", () => {
     expect(ended("done", "report")).toEqual({ kind: "reported", text: `Reported ${TIME}` });
     expect(ended("failed", "worktree_failed")).toEqual({ kind: "no-worktree", text: "Couldn’t create its worktree" });
     expect(ended("failed", "turn_failed")).toEqual({ kind: "ended", text: `Ended ${TIME}` });
-    expect(ended("ended")).toEqual({ kind: "ended", text: `Ended ${TIME}` });
-    expect(ended("ended", undefined, null)).toEqual({ kind: "ended", text: "Ended" });
+    expect(ended("cancelled")).toEqual({ kind: "ended", text: `Ended ${TIME}` });
+    expect(ended("cancelled", undefined, null)).toEqual({ kind: "ended", text: "Ended" });
   });
 
-  it("does not call an earlier report its end", () => expect(ended("ended", "report")).toEqual({ kind: "ended", text: `Ended ${TIME}` }));
+  it("does not call an earlier report its end", () => expect(ended("cancelled", "report")).toEqual({ kind: "ended", text: `Ended ${TIME}` }));
 });

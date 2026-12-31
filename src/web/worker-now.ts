@@ -2,16 +2,17 @@ import { useEffect } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { ConversationId } from "../shared/index.ts";
 import { sessionOf } from "../shared/reminders.ts";
+import type { WorkerEndState } from "../shared/task-groups.ts";
 import { useEnsureConversation, useLiveRead } from "./read-view.ts";
 import { workerEndedAtOf, workerOutcomesOf, workerPhaseOf, workersOf, type WorkerOutcome } from "./selectors.ts";
 import type { ConversationView, HubState } from "./state.ts";
 import { sandboxByWorker } from "./waiting-state.ts";
 import { workerWorkStatusOf } from "./work-status.ts";
-import { reportStatus } from "./worker-facts.ts";
+import { endStateOf, reportStatus } from "./worker-facts.ts";
 import { reviewSuperseded } from "./worker-status.ts";
 
 export interface WorkerNow {
-  readonly state: "working" | "waiting" | "failed" | "done" | "ended" | "unknown";
+  readonly state: "working" | "waiting" | "open" | "ended" | WorkerEndState | "unknown";
   /** When that began, or null when nothing on record says so. */
   readonly at: number | null;
   readonly waitingFor?: "you" | "pm";
@@ -27,18 +28,12 @@ function laterWork({ messages, turns }: ConversationView, outcome: WorkerOutcome
   return turn && turn.startedAt > outcome.at ? turn.startedAt : null;
 }
 
-function judged({ line, at }: WorkerOutcome, ended: boolean) {
-  const failure = line.event === "turn_failed" || line.event === "worktree_failed" ? line.event : undefined;
-  const { status, reportedVerdict, reportedCommit, reviewFact } = line;
-  return { status: reportStatus({ status, reportedVerdict, reportedCommit, reviewFact }, failure, ended ? "ended" : undefined), at };
-}
+const failureIn = ({ line }: WorkerOutcome) => (line.event === "turn_failed" || line.event === "worktree_failed" ? line.event : undefined);
 
-function endedNow(state: HubState, view: ConversationView, outcome: WorkerOutcome | null): WorkerNow {
-  if (outcome) {
-    const { status, at } = judged(outcome, true);
-    if (status === "failed" || status === "done") return { state: status, at };
-  }
-  return { state: "ended", at: workerEndedAtOf(state, view.conversation.id) ?? view.conversation.purgedAt ?? null };
+function endedNow(state: HubState, view: ConversationView, latest: WorkerOutcome | null): WorkerNow {
+  const at = workerEndedAtOf(state, view.conversation.id) ?? view.conversation.purgedAt ?? null;
+  const endState = endStateOf(view);
+  return endState === "done" || endState === "failed" ? { state: endState, at: latest?.at ?? at } : { state: endState ?? "ended", at };
 }
 
 export function workerNowOf(state: HubState | undefined, id: ConversationId): WorkerNow {
@@ -48,7 +43,7 @@ export function workerNowOf(state: HubState | undefined, id: ConversationId): Wo
   const latest = workerOutcomesOf(state, id).at(-1) ?? null;
   const resumedAt = latest && laterWork(view, latest);
   const outcome = resumedAt === null && !reviewSuperseded(latest?.line.reviewFact) ? latest : null;
-  if (workerPhaseOf(state, id) === "ended") return endedNow(state, view, outcome);
+  if (workerPhaseOf(state, id) === "ended") return endedNow(state, view, latest);
 
   const worker = workersOf(state, pmId).find((w) => w.conversationId === id);
   const turn = view.turns?.at(-1);
@@ -62,16 +57,15 @@ export function workerNowOf(state: HubState | undefined, id: ConversationId): Wo
     const task = sessionOf(state, id)?.activity === "idle" || !turn ? view.messages.findLast((m) => m.sender === "pm") : undefined;
     return { state: "working", at: turn?.status === "running" ? turn.startedAt : task?.createdAt ?? null };
   }
-  if (sessionOf(state, id) === null) return UNKNOWN;
+  if (sessionOf(state, id) === null) return worker?.workerKind === "side_chat" ? UNKNOWN : { state: "open", at: null };
   if (turn?.status === "ended" && turn.outcome === "failed" && (resumedAt === null || resumedAt <= turn.startedAt)) return { state: "failed", at: turn.endedAt };
   if (worker?.workerKind === "side_chat") return UNKNOWN;
-  const result = outcome && judged(outcome, false);
-  if (result?.status === "failed") return { state: "failed", at: result.at };
+  if (outcome && reportStatus(outcome.line, failureIn(outcome)) === "failed") return { state: "failed", at: outcome.at };
   if (view.messages.findLast((m) => m.sender === "pm" || m.sender === "user")?.status === "queued") return { state: "working", at: resumedAt };
-  return { state: "waiting", at: result?.at ?? turn?.endedAt ?? null, waitingFor: "pm" };
+  return { state: "waiting", at: outcome?.at ?? turn?.endedAt ?? null, waitingFor: "pm" };
 }
 
-/** What one Worker is doing, for its line in the chat. Content of a computer that dropped off stays as it was last seen. */
+/** What one Worker is doing, for every place that shows it. Content of a computer that dropped off stays as it was last seen. */
 export function useWorkerNow(device: string | null, workerConversationId: ConversationId): WorkerNow {
   const now = useLiveRead(device, useShallow((state) => workerNowOf(state, workerConversationId)));
   const missing = useLiveRead(device, (state) =>

@@ -32,13 +32,13 @@ export function unlistedBy(snapshot: StateSnapshot, state: HubState): Record<Con
 const conversationIdsOf = (state: HubState, pmId: PmId): ConversationId[] =>
   [...new Set([...Object.keys(state.conversations), ...Object.keys(state.unlisted ?? {})].map(Number))].filter((id) => conversationPmOf(state, id) === pmId);
 
-/** Empties a conversation that was cleaned up, whether or not this state lists it. */
-export function withoutConversation(state: HubState, id: ConversationId, purgedAt: number): HubState {
+/** Empties a conversation that was cleaned up, whether or not this state lists it. The result of its Worker can change with it. */
+export function withoutConversation(state: HubState, id: ConversationId, purgedAt: number, endState?: ConversationSnapshot["endState"]): HubState {
   const view = state.conversations[id];
   const same = (other: number) => other === id;
   return {
     ...state,
-    ...(view ? { conversations: { ...state.conversations, [id]: { ...view, conversation: { ...view.conversation, purgedAt }, messages: [], hasMore: false, turns: undefined } } } : {}),
+    ...(view ? { conversations: { ...state.conversations, [id]: { ...view, conversation: { ...view.conversation, purgedAt }, messages: [], hasMore: false, turns: undefined, ...(endState ? { endState } : {}) } } } : {}),
     ...(state.unlisted ? { unlisted: omit(state.unlisted, same) } : {}),
     pending: without(state.pending, (message) => same(message.conversationId)),
     waiting: waitingWithoutConversation(state.waiting, id),
@@ -48,14 +48,14 @@ export function withoutConversation(state: HubState, id: ConversationId, purgedA
 
 /** Listed as cleaned up, which this state does not know yet. It may not list the conversation, or never have seen it. */
 const newlyCleanedUp = (state: HubState, listed: readonly ConversationSnapshot[]) =>
-  listed.map(({ conversation }) => conversation).filter(({ id, purgedAt }) => purgedAt !== undefined && state.conversations[id]?.conversation.purgedAt === undefined);
+  listed.filter(({ conversation: { id, purgedAt } }) => purgedAt !== undefined && state.conversations[id]?.conversation.purgedAt === undefined);
 
 export function withoutCleanedUp(state: HubState, listed: readonly ConversationSnapshot[]): HubState {
-  return newlyCleanedUp(state, listed).reduce((next, { id, purgedAt }) => withoutConversation(next, id, purgedAt!), state);
+  return newlyCleanedUp(state, listed).reduce((next, { conversation: { id, purgedAt }, endState }) => withoutConversation(next, id, purgedAt!, endState), state);
 }
 
 export function scopesCleanedUp(state: HubState, listed: readonly ConversationSnapshot[], device: DeviceKey): ReadScope[] {
-  return newlyCleanedUp(state, listed).map(({ id, pmId }) => ({ kind: "conversation", device, pmId, conversationId: id }));
+  return newlyCleanedUp(state, listed).map(({ conversation: { id, pmId } }) => ({ kind: "conversation", device, pmId, conversationId: id }));
 }
 
 /** Removes everything this computer's state holds about one project, and keeps the reference of each part it does not touch. */

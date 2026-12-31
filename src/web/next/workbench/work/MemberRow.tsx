@@ -19,7 +19,7 @@ export function WorkingTime({ conversationId }: { conversationId: number }) {
 /** One Worker. Its values are plain, so a group that is read again draws only the rows that changed. */
 export const MemberRow = memo(function MemberRow({ name, state, end, timed = false, conversationId, markRow, onOpenWorker }: {
   name: string;
-  state?: TargetState | undefined;
+  state: TargetState;
   end?: string;
   timed?: boolean;
   conversationId: number;

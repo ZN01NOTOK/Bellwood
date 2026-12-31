@@ -41,10 +41,11 @@ export function GraphHistory({ access, item, workers, onNeedWorkers, onOpenWorke
       <ul>
         {nodes.map((node) => {
           const id = currentWorkerOf(node);
-          const end = node.skipped ? "Skipped" : node.status === "cancelled" ? "Cancelled" : undefined;
+          const state = node.skipped ? "skipped" : node.status === "cancelled" ? "cancelled" : "done";
+          const end = state === "skipped" ? "Skipped" : state === "cancelled" ? "Cancelled" : undefined;
           return (
             <li key={node.key} ref={rowRef(`step:${node.key}`)}>
-              <Row name={id === undefined ? node.title : `#${id} ${node.title}`} state={end ? undefined : "done"} end={end} onClick={openerOf(id)} />
+              <Row name={id === undefined ? node.title : `#${id} ${node.title}`} state={state} end={end} onClick={openerOf(id)} />
             </li>
           );
         })}

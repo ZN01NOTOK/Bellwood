@@ -161,7 +161,7 @@ describe("已收工 Worker 的对话保留期", () => {
     expect(existsSync(sessionLaunchDir(launchDir, sid))).toBe(false);
     expect(existsSync(workerSetupLogPath(setupLogsDir, w))).toBe(false);
     expect(purgedAt(w)).toBe(endedAt + WORKER_RETENTION_MS);
-    expect(changes).toEqual([expect.objectContaining({ type: "conversation.purged", data: { conversationId: conv, purgedAt: endedAt + WORKER_RETENTION_MS } })]);
+    expect(changes).toEqual([expect.objectContaining({ type: "conversation.purged", data: { conversationId: conv, purgedAt: endedAt + WORKER_RETENTION_MS, endState: "done" } })]);
     // 快照里这个对话带 purgedAt、没有消息、也没有“还有更早的”
     const view = ledger.snapshot().conversations.find((c) => c.conversation.id === conv)!;
     expect(view.conversation.purgedAt).toBe(endedAt + WORKER_RETENTION_MS);

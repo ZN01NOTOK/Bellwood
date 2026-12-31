@@ -109,8 +109,8 @@ it.each([true, false])("shows how far a running graph has come and the state of 
   const steps = within(await page("Release")).getByRole("region", { name: "Steps" });
   expect(within(steps).getByText("2/8")).toBeInTheDocument();
   expect(within(steps).getAllByRole("listitem").map((item) => [item.textContent, item.querySelector("[data-mark]")?.getAttribute("data-mark") ?? null])).toEqual([
-    ["Scope", "done"], ["ScreenshotsSkipped", null], ["#4 Build", "working"], ["#5 CheckReview failed", "error"],
-    ["#6 HeldWaiting for PM", "waiting"], ["Notes", "needsYou"], ["StageQueued", null], ["PublishNot started", null],
+    ["Scope", "done"], ["ScreenshotsSkipped", "skipped"], ["#4 Build", "working"], ["#5 CheckReview failed", "error"],
+    ["#6 HeldWaiting for PM", "waiting"], ["Notes", "needsYou"], ["StageQueued", "notDone"], ["PublishNot started", "notDone"],
   ]);
 });
 

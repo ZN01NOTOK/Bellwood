@@ -89,7 +89,7 @@ export function BusyIcon({ className, ...props }: React.SVGProps<SVGSVGElement>)
 }
 
 /** The states of the target look. Three dots show work and waiting, and only work moves. */
-export type TargetState = "working" | "needsYou" | "waiting" | "error" | "notDone" | "done";
+export type TargetState = "working" | "needsYou" | "waiting" | "error" | "notDone" | "ended" | "done" | "cancelled" | "skipped";
 
 const TARGET_STATE_LABELS: Readonly<Record<TargetState, string>> = {
   working: "Working",
@@ -97,19 +97,26 @@ const TARGET_STATE_LABELS: Readonly<Record<TargetState, string>> = {
   waiting: "Waiting",
   error: "Error",
   notDone: "Not done",
+  ended: "Ended, result unavailable",
   done: "Done",
+  cancelled: "Cancelled",
+  skipped: "Skipped",
 };
 const TARGET_DOT = 1.9;
+const TARGET_CROSS = "m5.75 5.75 4.5 4.5M10.25 5.75l-4.5 4.5";
+/** Done and cancelled share one disc, and only the symbol cut out of it differs. */
+const TARGET_DISC_SYMBOLS: Partial<Record<TargetState, string>> = { done: "m5 8.3 2.1 2.1L11.1 6", cancelled: TARGET_CROSS, skipped: TARGET_CROSS };
 
 /** target.css places and moves the working dots. */
 export function StateMark({ state, label = TARGET_STATE_LABELS[state], className }: { state: TargetState; label?: string; className?: string }) {
+  const symbol = TARGET_DISC_SYMBOLS[state];
   return (
     <svg viewBox="0 0 16 16" fill="currentColor" role="img" aria-label={label} data-mark={state} className={cn("t-mark", className)}>
       {state === "working" && [0, 1, 2].map((dot) => <circle key={dot} className="t-mark-dot" cx={4.3} cy={4.3} r={TARGET_DOT} />)}
       {(state === "needsYou" || state === "waiting") && [2.3, 8, 13.7].map((x) => <circle key={x} cx={x} cy={8} r={TARGET_DOT} />)}
       {state === "error" && <><rect x={6.1} y={1.2} width={3.8} height={8.3} rx={TARGET_DOT} /><circle cx={8} cy={13} r={TARGET_DOT} /></>}
-      {state === "notDone" && <circle cx={8} cy={8} r={6.25} fill="none" stroke="currentColor" strokeWidth={1.5} />}
-      {state === "done" && <><circle cx={8} cy={8} r={7} /><path className="t-mark-check" d="m5 8.3 2.1 2.1L11.1 6" fill="none" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" /></>}
+      {(state === "notDone" || state === "ended") && <circle cx={8} cy={8} r={6.25} fill="none" stroke="currentColor" strokeWidth={1.5} />}
+      {symbol && <><circle cx={8} cy={8} r={7} /><path className="t-mark-symbol" d={symbol} fill="none" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" /></>}
     </svg>
   );
 }

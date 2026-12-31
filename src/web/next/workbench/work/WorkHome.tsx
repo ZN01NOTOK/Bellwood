@@ -7,6 +7,7 @@ import { Empty } from "../../../ui/empty.tsx";
 import { TargetPanel } from "../../../ui/panel.tsx";
 import { GroupTitle, Row } from "../../../ui/row.tsx";
 import { Strip } from "../../../ui/strip.tsx";
+import { WorkGroupIcon } from "../../../ui/target-icons.ts";
 import { useNow } from "../../../useNow.ts";
 import { useUnsavedGuard } from "../../../unsaved-guard.tsx";
 import { useWorkPlace } from "../../../useWorkAnchor.ts";
@@ -104,7 +105,7 @@ export function WorkHome({ access, workers, graphs = [], deviceName, onClose, on
             ))}
             {lines.map((line) => line.kind === "group" ? (
               <li key={line.key} ref={rowRef(line.key)}>
-                <Row groupId={line.groupId} name={line.name} state={line.fact.state} end={line.fact.end || undefined} onClick={access ? () => guard(() => access.open({ view: "group", groupId: line.groupId })) : undefined} />
+                <Row groupId={line.groupId} name={line.name} state={line.fact.state} icon={WorkGroupIcon} end={line.fact.end || undefined} onClick={access ? () => guard(() => access.open({ view: "group", groupId: line.groupId })) : undefined} />
               </li>
             ) : (
               <MemberRow key={line.key} name={line.name} state={line.fact.state} end={line.fact.end} timed={line.fact.timed} conversationId={line.conversationId} markRow={rowRef(line.key)} onOpenWorker={onOpenWorker} />

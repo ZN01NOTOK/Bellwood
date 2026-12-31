@@ -660,6 +660,7 @@ describe("建 worktree（worktree.create 处理函数用）", () => {
     enqueued = [];
     ledger.onActionFailed(action, "git worktree add 失败：磁盘满了");
     expect(db.get<{ status: string }>("SELECT status FROM workers WHERE id = ?", worker.id)!.status).toBe("ended");
+    expect(changes.find((c) => c.type === "worker.ended")?.data).toMatchObject({ workerId: worker.id, endState: "failed" });
     const line = workerLines().at(-1)!;
     expect(workerEventOf(line)).toMatchObject({ event: "worktree_failed", summary: "git worktree add 失败：磁盘满了", status: null });
     expect(line).toMatchObject({ status: "queued", sessionId: lin.sessionId });

@@ -1,14 +1,14 @@
-import type { GroupEvent, GroupMember, GroupReport, WorkerEndOutcome, WorkerFailure } from "../../../../shared/task-groups.ts";
+import type { GroupEvent, GroupMember, GroupReport, WorkerEndState, WorkerFailure } from "../../../../shared/task-groups.ts";
 import { cleanWorkerTitle } from "../../../format.ts";
 import type { WorkerEntry } from "../../../selectors.ts";
 import type { TargetState } from "../../../ui/status-glyphs.tsx";
-import { activityFact, reportLabel, reportStatus } from "../../../worker-facts.ts";
+import { activityFact, endStateOf, reportLabel, reportStatus } from "../../../worker-facts.ts";
 import type { WorkStatus } from "../../../work-status.ts";
 import { clockOf, timeOrDay } from "./times.ts";
 
-/** What a row says besides its name. */
+/** What the row of a Worker, a step or a group says besides its name. It always has a mark. */
 export interface RowFact {
-  readonly state?: TargetState;
+  readonly state: TargetState;
   readonly end: string;
 }
 
@@ -19,7 +19,9 @@ export interface ActiveFact extends RowFact {
   readonly timed: boolean;
 }
 
-export interface EventFact extends RowFact {
+export interface EventFact {
+  readonly state?: TargetState;
+  readonly end: string;
   readonly name: string;
   readonly icon?: "report" | "renamed";
   /** The report that a press opens, when its text is still there. */
@@ -41,9 +43,11 @@ export function failureOf(report: GroupReport | null | undefined, failure?: Work
 /** A Worker that is not finished, from the live list, from the group's own record, or from both. */
 export function activeFact(member: GroupMember | null, live?: WorkerEntry): ActiveFact {
   const worker = live && !live.ended ? live : member;
-  if (!worker) return { end: "Active", rank: UNKNOWN_RANK, timed: false };
-  const { status, label } = activityFact(worker, member);
   const fact = (state: TargetState, rank: number, end: string): ActiveFact => ({ state, rank, end, timed: false });
+  // All that is known is that it has not ended.
+  const open = fact("notDone", UNKNOWN_RANK, "Active");
+  if (!worker) return open;
+  const { status, label } = activityFact(worker, member);
   if (member?.queued && (status === null || label === "Preparing")) return fact("waiting", 1, "Queued");
   switch (status) {
     case "waiting": return fact("needsYou", 0, "");
@@ -51,7 +55,7 @@ export function activeFact(member: GroupMember | null, live?: WorkerEntry): Acti
     case "flagged":
     case "waiting_pm": return fact("waiting", 2, label);
     case "failed": return fact("error", 3, failureOf(member?.latestReport, member?.failure, live?.reviewFailed));
-    default: return { end: "Active", rank: UNKNOWN_RANK, timed: false };
+    default: return open;
   }
 }
 
@@ -62,16 +66,18 @@ export function groupFact(workers: readonly WorkerEntry[], status: WorkStatus | 
   return { state, end: working > 0 ? `${working} working` : end };
 }
 
-/** A Worker that is over, wherever it is listed. The check is only for one that says its work is done. */
-export function overFact(report: GroupReport | null | undefined, failure: WorkerFailure | undefined, outcome: WorkerEndOutcome | undefined, time: string): RowFact {
-  if (outcome === "ended") return { end: time };
-  if (outcome === "cancelled") return { end: "Cancelled" };
-  if (outcome === "failed" || reportStatus(report, failure, outcome) === "failed") return { state: "error", end: failureOf(report, failure) };
-  return report?.status === "done" && report.reportedVerdict !== "FAIL" ? { state: "done", end: time } : { end: time };
+const END_MARKS: Readonly<Record<WorkerEndState, TargetState>> = { done: "done", failed: "error", cancelled: "cancelled" };
+
+/** A Worker that is over, wherever it is listed. The verdict of a review stays in its report. An empty ring means that nothing says how it ended. */
+export function overFact(worker: Partial<Pick<GroupMember, "latestReport" | "failure">> & Parameters<typeof endStateOf>[0], time: string): RowFact {
+  const endState = endStateOf(worker);
+  if (endState === undefined) return { state: "ended", end: time };
+  const { latestReport: report, failure } = worker;
+  return { state: END_MARKS[endState], end: endState === "done" ? time : endState === "cancelled" ? "Cancelled" : failureOf(report && { ...report, reportedVerdict: null }, failure) };
 }
 
-export const endedFact = ({ latestReport, failure, endedAt, outcome }: Pick<GroupMember, "latestReport" | "failure" | "endedAt" | "outcome">, today: number): RowFact =>
-  overFact(latestReport, failure, outcome, endedAt === null ? "" : timeOrDay(endedAt, today));
+export const endedFact = (member: Pick<GroupMember, "latestReport" | "failure" | "endedAt" | "endState">, today: number): RowFact =>
+  overFact(member, member.endedAt === null ? "" : timeOrDay(member.endedAt, today));
 
 export function eventFact(event: GroupEvent, titleOf: (workerId: number) => string | undefined): EventFact {
   const time = clockOf(event.at);

@@ -10,7 +10,7 @@ import {
 import { cleanupSetupLogs, setupLogPolicy } from "../file-cleanup.ts";
 import { activeResourceSessions } from "../session-tmp.ts";
 import type { LedgerContext, LedgerFiles, Pending } from "./context.ts";
-import { retainWorkerResult } from "./worker-result.ts";
+import { endStateOf, retainWorkerResult } from "./worker-result.ts";
 import { keepReplacedReviewsIn } from "./review-currency.ts";
 
 export interface WorkerPurgeBatch {
@@ -157,7 +157,7 @@ export function createLedgerWorkerRetention(ctx: LedgerContext, files: Pick<Ledg
       left -= deleted;
     }
     db.run("INSERT INTO conversation_purges (conversation_id, purged_at) VALUES (?, ?)", c.conv, purgedAt);
-    p.changes.push({ type: "conversation.purged", data: { conversationId: c.conv, purgedAt } });
+    p.changes.push({ type: "conversation.purged", data: { conversationId: c.conv, purgedAt, endState: endStateOf(db, c.id) } });
     return { rows, finished: true };
   };
 

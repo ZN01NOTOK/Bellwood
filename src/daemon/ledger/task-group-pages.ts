@@ -5,7 +5,7 @@ import type { WorkerMessageMeta } from "../../shared/domain.ts";
 import { groupQuerySchema } from "../../shared/task-group-input.ts";
 import type { Db } from "../store/index.ts";
 import { fail } from "./context.ts";
-import { currentWorkerResult } from "./worker-result.ts";
+import { currentWorkerResult, endStateOf } from "./worker-result.ts";
 import { currentReviewFact } from "./review-currency.ts";
 import { groupRevision, requireGroup } from "./task-groups.ts";
 import { workerRow } from "./workers/ctx.ts";
@@ -160,7 +160,7 @@ export function member(w: WorkersCtx, row: MemberKey, groupId: number, revision:
       AND id>? AND id<=? ORDER BY id DESC LIMIT 1),?) AND worker_id=? AND conversation_id=? AND ${REPORT}`,
     groupId, workerId, joinedEventId, revision, prior, workerId, worker.pm_conversation_id);
   return {
-    ...(worker.status === "ended" ? { outcome: result.outcome } : {}),
+    ...(worker.status === "ended" ? { outcome: result.outcome, endState: endStateOf(w.db, workerId, result) } : {}),
     ...(result.failure ? { failure: result.failure } : {}),
     workerId, joinedEventId, endedAt, conversationId: worker.worker_conversation_id, title: worker.title,
     status: worker.status === "ended" ? "ended" : "open",

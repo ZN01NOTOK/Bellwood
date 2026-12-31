@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { wrapScriptAsPlatformCli } from "../../../test/fake-cli-shim.ts";
+import { liveMark, workerMarks } from "../../../test/worker-marks.ts";
 import type { DriverEvent } from "../../shared/driver.ts";
 import { createAgyDriver } from "../../vendors/agy/driver.ts";
 import type { FakeAcpTurnScript } from "../../vendors/_common/acp/fixtures/fake-acp-agent.ts";
@@ -662,6 +663,22 @@ describe("审查步骤只查不修", () => {
       sessionOf(docsWorkerId).conversation_id,
     )!.text;
     expect(firstDocsMsg).toContain("`a.ts:1` 游标翻页在最后一页重复返回上一条。");
+  });
+
+  it.each<[string, string, Partial<Parameters<typeof report>[0]> | null, boolean?]>([
+    ["交出 FAIL", "done", { verdict: "FAIL" }],
+    ["交出 PASS 并核验成功", "done", { verdict: "PASS" }, true],
+    ["交出 PASS，还没核验完", "cancelled", { verdict: "PASS" }],
+    ["放弃了", "error", { status: "放弃了" }],
+    ["没开口", "cancelled", null],
+  ])("审查%s：收工时标记跟着收工结果走，不当作审查结论，重载后一样", async (_name, mark, said, verified = false) => {
+    const { graph, wReview, sha } = await startReview({ confirm: false });
+    if (said) await reportTurn(wReview, report({ summary: "查完了", ...said, ...("verdict" in said ? { sha } : {}) }));
+    const end = () => ledger.hubCall(lin.sessionId, "graph.cancel", { graphId: graph.id });
+    if (verified) await runVerify();
+    else expect(liveMark(ledger, wReview, end)).toBe(mark);
+    expect(workerRow(wReview).status).toBe("ended");
+    expect(workerMarks(ledger, lin.pmId, wReview, { reload: true })).toEqual({ tab: mark });
   });
 
   it("审查因环境/分支异常无法完成时写状态=有问题且省略结论：按汇报有问题停下，不误报缺少结论", async () => {

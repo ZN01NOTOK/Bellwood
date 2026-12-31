@@ -72,6 +72,7 @@ export interface ConversationView extends WithWorkerGroup {
   hasMore: boolean;
   workerId?: WorkerId;
   workerEnded?: boolean;
+  endState?: ConversationSnapshot["endState"];
   workerLine?: ConversationSnapshot["workerLine"];
   workerBranch?: string | null;
   workerWorkspace?: ConversationSnapshot["workerWorkspace"];
@@ -543,7 +544,7 @@ function applyNewChange(state: HubState, change: Change): HubState {
       };
     }
     case "conversation.purged":
-      return withoutConversation(next, change.data.conversationId, change.data.purgedAt);
+      return withoutConversation(next, change.data.conversationId, change.data.purgedAt, change.data.endState);
     case "session.created":
       return { ...next, sessions: upsertBy(state.sessions, change.data.session, (a, b) => a.sessionId === b.sessionId) };
     case "router.settings.updated":
@@ -628,7 +629,7 @@ function applyNewChange(state: HubState, change: Change): HubState {
     case "turn.updated":
       return applyTurnUpdate(next, change.data.turn);
     case "worker.ended": {
-      const { conversationId, workerId } = change.data;
+      const { conversationId, workerId, endState } = change.data;
       const view = state.conversations[conversationId];
       const sessions = clearConversationStreaming(state.sessions, conversationId);
       if (!view) return sessions === state.sessions ? next : { ...next, sessions };
@@ -643,7 +644,7 @@ function applyNewChange(state: HubState, change: Change): HubState {
           [conversationId]: {
             ...view,
             ...(patchId ? { workerId } : {}),
-            ...(patchEnded ? { workerEnded: true } : {}),
+            ...(patchEnded ? { workerEnded: true, ...(endState ? { endState } : {}) } : {}),
           },
         },
       };
@@ -685,7 +686,7 @@ function mergeLoaded(state: HubState, lookup: ConversationsLookup): Pick<HubStat
         conversations[c.conversation.id] = {
           ...grouped,
           ...(patchId ? { workerId: c.workerId } : {}),
-          ...(patchEnded ? { workerEnded: true } : {}),
+          ...(patchEnded ? { workerEnded: true, ...(c.endState ? { endState: c.endState } : {}) } : {}),
         };
       }
       continue;
@@ -698,6 +699,7 @@ function mergeLoaded(state: HubState, lookup: ConversationsLookup): Pick<HubStat
       turns: c.turns,
       ...(c.workerId !== undefined ? { workerId: c.workerId } : {}),
       ...(c.workerEnded ? { workerEnded: true } : {}),
+      ...(c.endState ? { endState: c.endState } : {}),
       ...(c.workerLine !== undefined ? { workerLine: c.workerLine } : {}),
       ...(c.workerKind ? { workerKind: c.workerKind } : {}),
       ...(c.workerBranch !== undefined ? { workerBranch: c.workerBranch } : {}),
@@ -764,7 +766,7 @@ function fromSnapshot(state: HubState, snapshot: StateSnapshot): HubState {
     const keepLoaded =
       c.messages.length === 0 && c.hasMore && prev !== undefined && prev.messages.length > 0 && endedBefore(state, c.conversation.id);
     const workerId = c.workerId !== undefined ? { workerId: c.workerId } : prev?.workerId !== undefined ? { workerId: prev.workerId } : {};
-    const workerEnded = c.workerEnded === true ? { workerEnded: true } : {};
+    const workerEnded = c.workerEnded === true ? { workerEnded: true, ...(c.endState ? { endState: c.endState } : {}) } : {};
     const workerLine = c.workerLine !== undefined ? { workerLine: c.workerLine } : {};
     const workerBranch = c.workerBranch !== undefined ? { workerBranch: c.workerBranch } : {};
     const workerWorkspace =

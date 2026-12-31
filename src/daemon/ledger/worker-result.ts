@@ -1,13 +1,14 @@
 import { workerReportSource } from "../../shared/worker-result-key.ts";
 import { reviewPrNumber } from "../git/pr.ts";
 import type { WorkerMessageMeta } from "../../shared/domain.ts";
-import type { WorkerEndOutcome, WorkerFailure } from "../../shared/task-groups.ts";
+import type { WorkerEndOutcome, WorkerEndState, WorkerFailure } from "../../shared/task-groups.ts";
 import { plainReportOf, type PlainReport } from "../../shared/worker.ts";
 import type { Db } from "../store/index.ts";
 import { effectiveAssignment, legacyCoverage, type Attribution } from "./worker-coverage.ts";
 import { ordinaryWorkerSql } from "./group-status.ts";
 import { currentReviewFact } from "./review-currency.ts";
 import { userStoppedSql } from "./trigger-history-read.ts";
+import { isSideChatWorkerRow } from "./workers/kind.ts";
 
 interface ResultRow {
   conversation: number;
@@ -94,6 +95,13 @@ function classify(db: Db, workerId: number, row: ResultRow): WorkerResult {
 
 export function currentWorkerResult(db: Db, workerId: number): WorkerResult {
   return classify(db, workerId, resultRow(db, workerId));
+}
+
+/** The mark of an ended Worker: its result in Done, except that a review that found problems ended normally. */
+export function endStateOf(db: Db, workerId: number, result = currentWorkerResult(db, workerId)): WorkerEndState {
+  if (isSideChatWorkerRow(db, workerId)) return "done";
+  if (result.outcome === "cancelled") return "cancelled";
+  return result.failure || result.report?.status === "gave_up" ? "failed" : "done";
 }
 
 function selected(result: WorkerResult): Attribution {

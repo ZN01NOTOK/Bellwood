@@ -17,7 +17,7 @@ export function WorkerRow({ line, at }: { line: WorkerMessageMeta; at: number })
   const now = useWorkerNow(device, line.workerConversationId);
   const clock = useNow(MINUTE_TICK_MS, now.state === "working" ? Infinity : null);
   const { state, end } = workerLineOf(line, at, now, clock);
-  return <Row name={cleanWorkerTitle(line.title)} {...(state ? { state } : {})} end={end} {...(onOpenWorker ? { onClick: () => onOpenWorker(line.workerConversationId) } : {})} />;
+  return <Row name={cleanWorkerTitle(line.title)} state={state} end={end} {...(onOpenWorker ? { onClick: () => onOpenWorker(line.workerConversationId) } : {})} />;
 }
 
 /** Something that went on beside the replies: a Worker, a trigger, the project itself. */

@@ -16,26 +16,28 @@ const listeners = new Set<() => void>();
 /** Null for a formula that KaTeX cannot read. The theme does not change the markup, so nothing in here goes stale. */
 const drawn = new ChartLruCache<string | null>(MATH_CACHE_MAX);
 
-function load(): void {
+/** Gets KaTeX, unless it is there or on its way. */
+export function loadMath(): void {
   if (katex || loading) return;
   loading = true;
   Promise.all([import("katex"), import("./formula.css")]).then(
     ([module]) => {
       katex = module.default;
+      loading = false;
       for (const fn of [...listeners]) fn();
     },
     // Until then each formula shows as it was written.
-    () => setTimeout(() => { if (listeners.size > 0) load(); }, MATH_LOAD_RETRY_MS),
-  ).finally(() => { loading = false; });
+    () => setTimeout(() => { loading = false; if (listeners.size > 0) loadMath(); }, MATH_LOAD_RETRY_MS),
+  );
 }
 
 function subscribeMath(fn: () => void): () => void {
   listeners.add(fn);
-  load();
+  loadMath();
   return () => listeners.delete(fn);
 }
 
-const isMathReady = (): boolean => katex !== null;
+export const isMathReady = (): boolean => katex !== null;
 
 const OPTIONS: KatexOptions = {
   output: "html",

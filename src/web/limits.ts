@@ -119,6 +119,8 @@ export const STREAM_PACER_DRAIN_MS = 130;
 export const STREAM_PACER_FLUSH_MS = 65;
 export const STREAM_PACER_MAX_DT_MS = 50;
 export const STREAM_PACER_MIN_CHARS_PER_MS = 0.06;
+/** The longest that a formula which is still being written may stop the text on the phone. */
+export const STREAM_FORMULA_WAIT_MS = 300;
 export const STREAM_CODE_HIGHLIGHT_THROTTLE_MS = 160;
 export const STREAM_REVEAL_FADE_MS = 110;
 export const STREAM_STORE_MAX_CONVERSATIONS = 64;

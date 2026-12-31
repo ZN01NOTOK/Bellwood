@@ -112,7 +112,7 @@ describe("reading the formulas of a text", () => {
   });
 
   it.each([
-    ["得：\n\n$$\nx\n\ny", 4], ["得：\n\\[ x", 3], ["见\n\n> 1. $$\n> x", 3], ["a\n$", 2], ["a\n\\", 2],
+    ["得：\n\n$$\nx\n\ny", 4], ["得：\n\\[ x", 3], ["见\n\n> 1. $$\n> x", 8], ["a\n$", 2], ["a\n\\", 2],
     ["得 \\(x + ", -1], ["见 $x^", -1], ["见 $$x", -1], ["> ```\n> $$\n> ```\n\n后文", -1], ["```\n$$\n", -1], ["    $$\n", -1], ["$$\nx\n$$", -1],
   ])("tells where a standalone formula of %j still waits for its end", (text, open) => expect(readMarkdown(text).open).toBe(open));
 });

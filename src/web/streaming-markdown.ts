@@ -1,5 +1,6 @@
-import { readMarkdown } from "../shared/read-markdown.ts";
-import type { Formula } from "../shared/read-markdown.ts";
+import { formulasIn, readMarkdown } from "../shared/read-markdown.ts";
+import type { Formula, MarkdownRead } from "../shared/read-markdown.ts";
+import { advanceGraphemes } from "./stream-pacer.ts";
 
 export interface MarkdownBlockSplit {
   readonly frozen: readonly string[];
@@ -51,6 +52,30 @@ export function maskFormulas(text: string, formulas: readonly Formula[]): string
 /** Where a standalone formula starts that is still being written, or the end. An empty line shows it as it was written, so one that never ends holds back no more than its paragraph. */
 export function heldFrom(text: string, open: number): number {
   return open < 0 || /\n[ \t>]*\r?\n/.test(text.slice(open)) ? text.length : open;
+}
+
+type Cuttable = Pick<MarkdownRead, "formulas" | "wait">;
+
+/** The formula that a cut at `at` breaks: one that it runs through, or one that the part before it seems to have but the whole text does not, or not for sure. What follows a closing mark decides what it closes: `$A$` is a formula, `$A$B` is not. */
+function brokenAt(text: string, { formulas, wait }: Cuttable, at: number): Formula | undefined {
+  const inside = formulas.find(({ start, end }) => start < at && at < end);
+  const part = text.slice(0, at);
+  if (inside || !/(?:\$\.?|\\\])[ \t]*$/.test(part)) return inside;
+  return formulasIn(part).find((a) => !formulas.some((b) => a.start === b.start && a.end === b.end && a.place === b.place && b.end <= wait));
+}
+
+/** Where a text can be cut without breaking a formula: the first such place from `from` up to `limit`, or else the last one before it. */
+export function cutAt(text: string, read: Cuttable, from: number, limit = from): number {
+  const first = Math.min(from, limit);
+  for (let at = first; at <= limit;) {
+    const broken = brokenAt(text, read, at);
+    if (!broken) return at;
+    if (at === text.length) break;
+    at = at < broken.end ? broken.end : advanceGraphemes(text, at, 1);
+  }
+  let at = first;
+  for (let broken = brokenAt(text, read, at); broken; broken = brokenAt(text, read, at)) at = broken.start;
+  return at;
 }
 
 export function stabilizeStreamingTail(tail: string): string {

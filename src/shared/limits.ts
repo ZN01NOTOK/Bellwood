@@ -997,3 +997,4 @@ export const PM_NOTICE_IDLE_MS = 3_000;
 export const PM_NOTICE_BUSY_MS = 60_000;
 export const PM_NOTICE_BATCH_CHARS = 12_000;
 export const MATH_MAX_CHARS = 10_000;
+export const MATH_WAIT_CHARS = 160;

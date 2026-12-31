@@ -318,7 +318,7 @@ export const UI_PART_EXPORTS: Record<keyof typeof UI_PARTS | keyof typeof UI_PAR
     shared: ["languageOf", "codeSource"],
     legacy: ["BarButton", "CopyCodeButton", "codeElementOf", "CodeBody", "CodeView", "CodeBlock"],
   },
-  formula: { target: ["MathText"], shared: ["MarkdownMath"] },
+  formula: { target: ["MathText"], shared: ["MarkdownMath", "isMathReady", "loadMath"] },
   modelPicker: { target: ["ModelPicker"] },
 };
 

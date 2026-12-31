@@ -7,6 +7,8 @@ export const MATH_ATTR = "data-math";
 export const MATH_TEX_ATTR = "data-tex";
 /** Holds on the root where a standalone formula starts that has not ended yet. */
 export const MATH_OPEN = "mathOpen";
+/** Holds on the root where the first formula in a paragraph starts that the next characters may still end or change. */
+export const MATH_WAIT = "mathWait";
 
 type Code = number | null;
 type State = (code: Code) => State | undefined;
@@ -23,8 +25,10 @@ interface TokenizeContext {
 }
 interface Construct {
   name?: string;
+  add?: "after";
   concrete?: boolean;
   partial?: boolean;
+  previous?(code: Code): boolean;
   tokenize(this: TokenizeContext, effects: Effects, ok: State, nok: State): State;
 }
 interface CompileContext {
@@ -42,6 +46,7 @@ interface Processor {
 
 const DOLLAR = 36;
 const BACKSLASH = 92;
+const BACKTICK = 96;
 /** The rest of the width of a tab, which has no place of its own in the source. */
 const VIRTUAL_SPACE = -1;
 const isLineEnding = (code: Code) => code !== null && code < -2;
@@ -127,13 +132,16 @@ export function remarkMath(this: unknown): void {
   const parse = processor.parser!;
   let source = "";
   let open = -1;
+  let wait = -1;
+  let tick = -1;
   processor.parser = (doc, file) => {
     // The parser drops a byte order mark without counting it.
     source = doc.startsWith("\ufeff") ? doc.slice(1) : doc;
-    open = -1;
+    open = wait = tick = -1;
     try {
       const tree = parse(source, file);
       if (open >= 0) tree.data = { ...tree.data, [MATH_OPEN]: open };
+      if (wait >= 0) tree.data = { ...tree.data, [MATH_WAIT]: wait };
       return tree;
     } finally {
       source = "";
@@ -145,8 +153,20 @@ export function remarkMath(this: unknown): void {
     if (open < 0) open = at;
     return null;
   });
-  const inline = construct("mathInline", (at) => mathInlineAt(source, at));
-  (data.micromarkExtensions ??= []).push({ flow: { [DOLLAR]: block, [BACKSLASH]: block }, text: { [DOLLAR]: inline, [BACKSLASH]: inline } });
+  const isInOpenCode = (at: number) => tick >= 0 && tick < at && !/\n[ \t>]*\r?\n/.test(source.slice(tick, at));
+  const inline = construct("mathInline", (at) => {
+    const span = mathInlineAt(source, at);
+    // A digit or a letter after a closing dollar sign, also behind a dot, can still turn the formula into text.
+    const isUndecided = span === "open" ? !isInOpenCode(at) : (span !== null && source[span.end - 1] === "$" && /^\.?$/.test(source.slice(span.end)));
+    if (isUndecided && wait < 0) wait = at;
+    return span === "open" ? null : span;
+  });
+  // The parser comes here only for a backtick that starts no code, or none so far.
+  const backtick: Construct = { add: "after", previous: (code) => code !== BACKTICK, tokenize(_, __, nok) {
+    tick = this.now().offset;
+    return nok;
+  } };
+  (data.micromarkExtensions ??= []).push({ flow: { [DOLLAR]: block, [BACKSLASH]: block }, text: { [DOLLAR]: inline, [BACKSLASH]: inline, [BACKTICK]: backtick } });
   (data.fromMarkdownExtensions ??= []).push({ enter: { mathBlock: enter, mathInline: enter }, exit: { mathBlock: exit(true), mathInline: exit(false) } });
 }
 

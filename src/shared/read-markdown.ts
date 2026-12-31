@@ -1,4 +1,4 @@
-import { MATH_ATTR, MATH_OPEN, MATH_TEX_ATTR, mathParser } from "./remark-math.ts";
+import { MATH_ATTR, MATH_OPEN, MATH_TEX_ATTR, MATH_WAIT, mathParser } from "./remark-math.ts";
 import type { MathPlace } from "./math.ts";
 
 export interface Formula { start: number; end: number; raw: string; tex: string; place: MathPlace }
@@ -6,14 +6,16 @@ export interface Formula { start: number; end: number; raw: string; tex: string;
 /** A fenced block of code from the start of its first line. It ends at Infinity while its closing fence may still come. */
 interface Fence { start: number; end: number; language: string }
 
-interface MarkdownRead {
+export interface MarkdownRead {
   formulas: Formula[];
   fences: Fence[];
-  /** Where the line starts with a standalone formula that has not ended yet, or -1. */
+  /** Where a standalone formula starts that has not ended yet, or -1. */
   open: number;
+  /** Where the first formula starts that the next characters may still end or change, or Infinity. A standalone formula that has not ended is `open` instead. */
+  wait: number;
 }
 
-interface Data { fenceMarks?: number; [MATH_OPEN]?: number; hProperties?: { [MATH_ATTR]: MathPlace; [MATH_TEX_ATTR]: string } }
+interface Data { fenceMarks?: number; [MATH_OPEN]?: number; [MATH_WAIT]?: number; hProperties?: { [MATH_ATTR]: MathPlace; [MATH_TEX_ATTR]: string } }
 interface Node { type: string; value?: string; lang?: string | null; data?: Data; children?: Node[]; position?: { start: { offset: number }; end: { offset: number } } }
 
 /** Notes the opening and closing fence of each block of code, which the tree leaves out. */
@@ -26,12 +28,12 @@ function remarkFenceMarks(this: unknown): void {
 }
 
 const parser = mathParser().use(remarkFenceMarks);
-const MAY_HOLD_MATH = /\$|\\(?:[([]|$)/;
+export const MAY_HOLD_MATH = /\$|\\(?:[([]|$)/;
 const MAY_HOLD_FENCE = /`{3}|~{3}/;
 
 /** The formulas and the blocks of code of a text. Only the parser knows what is code, a quote or a list, so nothing else looks for them. */
 export function readMarkdown(source: string): MarkdownRead {
-  const read: MarkdownRead = { formulas: [], fences: [], open: -1 };
+  const read: MarkdownRead = { formulas: [], fences: [], open: -1, wait: Infinity };
   if (!MAY_HOLD_MATH.test(source) && !MAY_HOLD_FENCE.test(source)) return read;
   // The parser drops a byte order mark without counting it.
   const shift = source.startsWith("\ufeff") ? 1 : 0;
@@ -51,8 +53,12 @@ export function readMarkdown(source: string): MarkdownRead {
   };
   const tree = parser.parse(source) as unknown as Node;
   visit(tree);
+  read.wait = (tree.data?.[MATH_WAIT] ?? Infinity) + shift;
   const open = tree.data?.[MATH_OPEN];
-  if (open !== undefined) read.open = lineStart(open + shift);
+  if (open !== undefined) read.open = open + shift;
+  const last = read.formulas.at(-1);
+  // Words after its closing mark would put a standalone formula into their sentence.
+  if (last?.place === "block" && last.end === source.length) read.wait = Math.min(read.wait, last.start);
   return read;
 }
 

@@ -82,7 +82,7 @@ describe("formulas in Markdown", () => {
   });
 
   // Each of these took seconds when every opening mark was read to the end of the paragraph.
-  it.each(["\\(", "\\[", "\\[\n", "$$ ", "$$\n", "$x ", "$a_b c "])("reads 2,000 of %j in about the time of a text without formulas", (mark) => {
+  it.each(["\\(", "\\[", "\\( \\[ $$ $x ", "\\[\n", "$$ ", "$$\n", "$x ", "$a_b c "])("reads 2,000 of %j in about the time of a text without formulas", (mark) => {
     const text = mark.repeat(2_000);
     const time = (run: () => unknown) => { const from = performance.now(); run(); return performance.now() - from; };
     const without = unified().use(remarkParse).use(remarkGfm);
@@ -98,10 +98,22 @@ describe("formulas in plain text", () => {
     for (const [text, expected] of FORMULAS.filter(([one]) => !/^[>|]/.test(one))) expect(mathIn(text).found.map(({ place, tex }) => [place, tex.replace(/\n */g, "\n")])).toEqual(expected);
   });
 
+  it.each<[string, string[]]>([
+    ["Budget $5, solve \\(x^2\\).", ["x^2"]],
+    ["预算 $5，求 \\[x^2\\] 和 $y$", ["x^2", "y"]],
+    ["没写完的 $$ 后面有 \\(x\\) 和 $y$", ["x", "y"]],
+    ["没写完的 \\( 后面有 $y$ 和 \\[z\\]", ["y", "z"]],
+    ["没写完的 \\[ 后面有 \\(x\\)", ["x"]],
+  ])("finds the formulas after a mark that never ends in %j, as Markdown does", (text, expected) => {
+    expect(mathOf(text).map(([, tex]) => tex)).toEqual(expected);
+    expect(mathIn(text).found.map(({ tex }) => tex)).toEqual(expected);
+  });
+
   it("replaces only formulas", () => expect(replaceMath("$5 `$x$` $y$ \\(z\\)", (_, raw) => `<${raw}>`)).toBe("$5 `$x$` <$y$> <\\(z\\)>"));
 
   it.each([
-    ["得 \\(x + ", 2], ["得：\n\n$$\nx\n\ny", 4], ["见 $x^", 2], ["见 $", 2],
+    ["得 \\(x + ", 2], ["得：\n\n$$\nx\n\ny", 4], ["见 $x^", 2], ["见 $", 2], ["见 \\", 2],
+    ["Budget $5, solve \\(x^2\\).", -1], ["Budget $5, solve \\(x^2", 17],
     ["用 $HOME 和", -1], ["涨到 $5 元", -1], ["$$ is the pid\n", -1], ["`$x", -1], [`$x=${"1".repeat(MATH_WAIT_CHARS)}`, -1],
   ])("tells whether %j may still become a formula", (text, open) => expect(mathIn(text).open).toBe(open));
 });

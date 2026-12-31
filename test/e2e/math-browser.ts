@@ -18,16 +18,17 @@ const TEXT = [
   "很宽的一行：\n\\[ " + Array.from({ length: 24 }, (_, i) => `a_{${i}} x^{${i}}`).join(" + ") + " = 0 \\]",
   "写错的 \\(\\frac{1\\) 显示原文。",
   `断不开的 $\\frac{${"a + b + c + d + ".repeat(12)}e}{2}$ 也不撑宽页面。`,
+  "字少但很宽：$\\text{样本量足够大且方差有限时近似服从正态分}$ 和 $\\rule{60em}{1em}$ 完。",
 ].join("\n\n");
 const PLAIN = [
   "套餐从 $5 涨到 $10，年付 $99.99 和 $199 两档。Between $20,000 and $30,000 per year.",
   "变量 $HOME 和 $PATH 都要设，echo $USER:$SHELL 也一样。行内代码 `$HOME/$x$` 和 `\\(re\\)` 不动。",
   "```bash\nexport A=$B; echo \"$$\" \\[ -f x \\]\n```",
 ].join("\n\n");
-const FORMULAS = 12;
+const FORMULAS = 14;
 const QUESTION = "损失函数用哪个，$L_1$ 还是 \\(L_2\\)？";
 const ANSWERS = ["$L_1$ 范数", "\\(L_2\\) 范数", "预算 $5"];
-const BLOCK = "推导如下：\n\n$$\nx = \\frac{1}{2}\n\n+ y\n$$\n\n所以 $z^2$ 成立，后面还有一句话。";
+const BLOCK = "推导如下：\n\n```sh\nmake\n```\n$$\nx = \\frac{1}{2}\n\n+ y\n$$\n\n所以 $z^2$ 成立，后面还有一句话。";
 
 interface PageGlobals {
   document: { documentElement: { scrollWidth: number; clientWidth: number }; querySelectorAll(selector: string): Iterable<{ textContent: string | null }> };
@@ -55,9 +56,11 @@ before(async () => {
     s.ids.worker = worker.workerConversationId;
     s.settle();
     s.ledger.hubCall(lab.sessionId, "ask", { text: QUESTION, options: ANSWERS, recommended: ANSWERS[0]! });
-    const live = s.pm("live", "Live");
-    s.turn(live, "先打个招呼", ["在。"]);
-    s.ids.liveSession = live.sessionId;
+    for (const [key, name] of [["live", "Live"], ["phone", "Phone"]] as const) {
+      const live = s.pm(key, name);
+      s.turn(live, "先打个招呼", ["在。"]);
+      s.ids[`${key}Session`] = live.sessionId;
+    }
     s.routerCommand("公式呢？", "answered", { intent: "answer", reply: TEXT, actions: [] });
   } }));
   server = await startSideChatServer(home);
@@ -102,15 +105,19 @@ async function checkText(page: Page, scope: string) {
   const long = text.locator("[data-math=block]").last();
   const box = await long.evaluate((node) => ({ inner: (node as unknown as { scrollWidth: number }).scrollWidth, outer: (node as unknown as { clientWidth: number }).clientWidth }));
   assert.ok(box.inner > box.outer, `the long formula scrolls: ${JSON.stringify(box)}`);
-  const part = text.locator(".math-wide").last();
-  const reach = await part.evaluate((node) => {
-    const el = node as unknown as { scrollLeft: number; scrollWidth: number; clientWidth: number };
-    el.scrollLeft = 1e6;
-    const hidden = el.scrollWidth - el.clientWidth - el.scrollLeft;
-    el.scrollLeft = 0;
-    return hidden;
+  const cut = await text.locator("[data-math=inline] .katex-base").evaluateAll((nodes) => {
+    interface El { textContent: string; scrollLeft: number; parentElement: El; getBoundingClientRect(): { right: number }; closest(selector: string): El }
+    return (nodes as unknown as El[]).filter((node) => {
+      const box = node.parentElement;
+      box.scrollLeft = 1e6;
+      const isCut = node.getBoundingClientRect().right > node.closest("p, td, li").getBoundingClientRect().right + 1;
+      box.scrollLeft = 0;
+      return isCut;
+    }).map((node) => node.textContent);
   });
-  assert.ok(Math.abs(reach) <= 1, `the end of a wide part can be reached: ${reach}`);
+  assert.deepEqual(cut, [], "the end of every wide part can be reached");
+  const loose = await text.locator("p").first().locator(".math-part").evaluateAll((nodes) => (nodes as unknown as { scrollWidth: number; clientWidth: number }[]).filter((node) => node.scrollWidth > node.clientWidth).length);
+  assert.equal(loose, 0, "a formula that fits does not scroll");
   assert.ok(await wide(page) <= 0, "the page does not scroll sideways");
 }
 
@@ -156,20 +163,22 @@ void describe("formulas", () => {
     }
   });
 
-  void it("a reply that is being written never shows a part of a formula", async (t) => {
-    const page = await open(t, `c/${ids["c.live"]}`);
+  for (const isPhone of [false, true]) void it(`a reply that is being written never shows a part of a formula on the ${isPhone ? "phone" : "desktop"}`, async (t) => {
+    const prose = isPhone ? ".markdown" : ".t-prose";
+    const live = isPhone ? "phone" : "live";
+    const page = await open(t, `c/${ids[`c.${live}`]}`, { isPhone });
     await page.getByText("在。").waitFor();
-    await page.evaluate(() => {
+    await page.evaluate((selector) => {
       const g = globalThis as unknown as PageGlobals;
       g.__bad = [];
       const look = () => {
-        for (const node of g.document.querySelectorAll(".t-prose")) if (/\$|\\frac/.test(node.textContent ?? "")) g.__bad.push(node.textContent!);
+        for (const node of g.document.querySelectorAll(selector)) if (/\$|\\frac/.test(node.textContent ?? "")) g.__bad.push(node.textContent!);
         g.requestAnimationFrame(look);
       };
       look();
-    });
-    const sessionId = ids.liveSession!;
-    const { messageId } = server.ledger.postUserMessage({ conversationId: ids["c.live"]!, clientId: "live-1", text: "推导" });
+    }, prose);
+    const sessionId = ids[`${live}Session`]!;
+    const { messageId } = server.ledger.postUserMessage({ conversationId: ids[`c.${live}`]!, clientId: `${live}-1`, text: "推导" });
     const at = Date.now();
     server.ledger.applyDriverEvent(sessionId, { type: "message.delivered", messageIds: [messageId], at });
     server.ledger.applyDriverEvent(sessionId, { type: "message.processing", messageIds: [messageId], at });
@@ -179,14 +188,15 @@ void describe("formulas", () => {
     }
     server.ledger.applyDriverEvent(sessionId, { type: "agent.text", uuid: "live-text", text: BLOCK, at: Date.now() });
     server.ledger.applyDriverEvent(sessionId, { type: "turn.ended", ok: true, interrupted: false, messageIds: [messageId], durationMs: 3_000, at: Date.now() });
-    await page.locator(".nc-playing [data-math=block]").waitFor();
+    await page.locator(`${prose} [data-math=block]`).waitFor();
     await page.waitForTimeout(500);
-    await keep(page, "desktop-streaming");
+    await keep(page, `${isPhone ? "phone" : "desktop"}-streaming`);
     await page.locator(".nc-playing").waitFor({ state: "detached", timeout: 20_000 });
-    assert.equal(await page.locator(".t-prose [data-math]").count(), 2);
+    await page.locator(`${prose} [data-math]`).nth(1).waitFor();
+    assert.equal(await page.locator(`${prose} [data-math]`).count(), 2);
     // The first formula shows as it was written while KaTeX loads.
     const bad = await page.evaluate(() => (globalThis as unknown as PageGlobals).__bad);
     assert.deepEqual([...new Set(bad)].filter((text) => !text.includes("$$\nx = \\frac{1}{2}\n\n+ y\n$$")), []);
-    await keep(page, "desktop-streamed");
+    await keep(page, `${isPhone ? "phone" : "desktop"}-streamed`);
   });
 });

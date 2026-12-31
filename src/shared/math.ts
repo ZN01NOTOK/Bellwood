@@ -67,10 +67,13 @@ function scan(source: string, at: number, opening: Opening, isBlock: boolean): M
     if (token === opening || token === "`" || token === "\0") return null;
     if (token[0] === "\n" && !isBlock) return null;
     if (token[0] === "$" && (opening === "$" || token.length > 1)) return null;
+    // A single dollar sign in front of another formula is an amount of money.
+    if (opening === "$" && (token === "\\(" || token === "\\[")) return null;
   }
   const rest = source.slice(from, from + MATH_MAX_CHARS + 1);
   if (rest.length > MATH_MAX_CHARS) return null;
-  if (opening === "$" && (rest.length > MATH_WAIT_CHARS || isProse(rest))) return null;
+  // Words in front of the first sign have been shown already, so a later sign does not take them back.
+  if (opening === "$" && (rest.length > MATH_WAIT_CHARS || isProse(rest.split(SIGN, 1)[0]!))) return null;
   // The first line after `$$` is whole, and it only says something about the shell.
   if (opening === "$$" && rest.includes("\n") && isProse(rest.slice(0, rest.indexOf("\n")))) return null;
   return "open";
@@ -100,10 +103,11 @@ export function mathBlockInLine(source: string, lineStart: number): MathSpan | "
 
 export interface MathPiece extends MathSpan { start: number }
 
-/** The formulas of a text outside of its code, and where one starts that has not ended yet, or -1. */
+/** The formulas of a text outside of its code, and where the first one starts that may still end in text to come, or -1. */
 export function mathIn(source: string): { found: MathPiece[]; open: number } {
   const found: MathPiece[] = [];
-  const marks = /\\[^\n]|\$+|`+/g;
+  let open = -1;
+  const marks = /\\(?:[^\n]|$)|\$+|`+/g;
   for (let match = marks.exec(source); match; match = marks.exec(source)) {
     const [token] = match;
     if (token[0] === "`") {
@@ -114,13 +118,14 @@ export function mathIn(source: string): { found: MathPiece[]; open: number } {
       marks.lastIndex = close.lastIndex;
       continue;
     }
-    const span = mathAt(source, match.index);
-    if (span === "open") return { found, open: match.index };
-    if (span === null) continue;
+    // A last backslash may be half of an opening mark.
+    const span = token === "\\" ? "open" : mathAt(source, match.index);
+    if (span === "open" && open < 0) open = match.index;
+    if (span === "open" || span === null) continue;
     found.push({ start: match.index, ...span });
     marks.lastIndex = span.end;
   }
-  return { found, open: -1 };
+  return { found, open };
 }
 
 /** Replaces every formula. */

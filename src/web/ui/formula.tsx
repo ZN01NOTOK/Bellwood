@@ -5,7 +5,7 @@ import { mathIn } from "../../shared/math.ts";
 import type { MathPlace } from "../../shared/math.ts";
 import { MATH_ATTR, MATH_TEX_ATTR } from "../../shared/remark-math.ts";
 import { ChartLruCache } from "../charts/cache.ts";
-import { MATH_CACHE_MAX, MATH_LOAD_RETRY_MS, MATH_WIDE_CHARS } from "../limits.ts";
+import { MATH_CACHE_MAX, MATH_LOAD_RETRY_MS } from "../limits.ts";
 
 type Katex = (typeof import("katex"))["default"];
 
@@ -44,14 +44,13 @@ const OPTIONS: KatexOptions = {
   trust: ({ command }) => { throw new Error(`${command} is off`); },
 };
 
-/** A formula in the line breaks between its parts. A part that is wider than the page scrolls in its own box. */
-function boxWideParts(html: string): string {
+/** A formula in the line breaks between its parts. Each has a box that scrolls when the part is wider than the page. */
+function boxParts(html: string): string {
   const root = document.createElement("template");
   root.innerHTML = html;
   for (const part of root.content.querySelectorAll(".katex-html > .katex-base")) {
-    if (part.textContent.length <= MATH_WIDE_CHARS) continue;
     const box = document.createElement("span");
-    box.className = "math-wide";
+    box.className = "math-part";
     part.replaceWith(box);
     box.append(part);
   }
@@ -67,7 +66,7 @@ function mathHtml(tex: string, isLarge: boolean): string | null {
   let html: string | null = null;
   try {
     html = katex.renderToString(tex, { ...OPTIONS, displayMode: isLarge });
-    if (!isLarge && tex.length > MATH_WIDE_CHARS) html = boxWideParts(html);
+    if (!isLarge) html = boxParts(html);
   } catch {
     // Agents write formulas that KaTeX does not know. Their source still says what they meant.
   }

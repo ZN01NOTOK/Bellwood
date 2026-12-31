@@ -14,9 +14,12 @@
   padding-block: 0.25em;
   vertical-align: middle;
 }
-.math-wide {
+.math-part {
   display: inline-flex;
   max-width: 100%;
+  /* KaTeX lets a part reach 2px out of its box. Without this room every small formula would scroll and lose its edges. */
+  margin: -2px;
+  padding: 2px;
   overflow: auto hidden;
 }
 .markdown [data-math="block"] {

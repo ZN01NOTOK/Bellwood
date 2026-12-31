@@ -1,3 +1,6 @@
+import { readMarkdown } from "../shared/read-markdown.ts";
+import type { Formula } from "../shared/read-markdown.ts";
+
 export interface MarkdownBlockSplit {
   readonly frozen: readonly string[];
   readonly tail: string;
@@ -18,22 +21,17 @@ export type CodeHighlightRefreshPlan =
 const LIST_OR_INDENTED_CODE = /^(?: {0,3}(?:[-+*]|\d+[.)])\s| {4}|\t)/;
 const POSSIBLE_CONTINUATION = /^(?:\s|$|(?:[-+*]|\d+[.)])(?:\s|$)|\d+$)/;
 
-function fenceOf(line: string): string | undefined {
-  return /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-}
-
 export function splitMarkdownBlocks(source: string): MarkdownBlockSplit {
   const frozen: string[] = [];
+  const { formulas, fences, open } = readMarkdown(source);
+  const wholes = [...formulas, ...fences];
+  const isInside = (at: number) => (open >= 0 && at > open) || wholes.some(({ start, end }) => start < at && at < end);
   let start = 0;
   let cursor = 0;
-  let fence = "";
   for (const match of source.matchAll(/[^\n]*\n/g)) {
     const line = match[0];
     cursor += line.length;
-    const marker = fenceOf(line);
-    if (marker && !fence) fence = marker;
-    else if (marker && marker.startsWith(fence) && line.trim() === marker) fence = "";
-    if (!fence && line.trim() === "" && cursor > start + line.length) {
+    if (line.trim() === "" && cursor > start + line.length && !isInside(cursor)) {
       const block = source.slice(start, cursor);
       if (LIST_OR_INDENTED_CODE.test(block) && POSSIBLE_CONTINUATION.test(source.slice(cursor))) continue;
       frozen.push(block);
@@ -43,10 +41,26 @@ export function splitMarkdownBlocks(source: string): MarkdownBlockSplit {
   return { frozen, tail: source.slice(start) };
 }
 
+/** Hides formulas, so that their signs do not read as marks of Markdown. */
+export function maskFormulas(text: string, formulas: readonly Formula[]): string {
+  let masked = "";
+  for (const { start, end } of formulas) masked += text.slice(masked.length, start) + "\ufffc".repeat(end - start);
+  return masked + text.slice(masked.length);
+}
+
+/** Where a standalone formula starts that is still being written, or the end. An empty line shows it as it was written, so one that never ends holds back no more than its paragraph. */
+export function heldFrom(text: string, open: number): number {
+  return open < 0 || /\n[ \t>]*\r?\n/.test(text.slice(open)) ? text.length : open;
+}
+
 export function stabilizeStreamingTail(tail: string): string {
-  if (/^ {0,3}(`{3,}|~{3,})/m.test(tail)) return tail;
+  const { formulas, fences, open } = readMarkdown(tail);
+  const end = heldFrom(tail, open);
+  const masked = maskFormulas(tail, formulas).slice(0, end);
+  tail = tail.slice(0, end);
+  if (fences.length > 0) return tail;
   const stack: string[] = [];
-  for (const match of tail.matchAll(/\\.|`+|\*\*|~~|__/g)) {
+  for (const match of masked.matchAll(/\\.|`+|\*\*|~~|__/g)) {
     const token = match[0];
     if (token === stack.at(-1)) stack.pop();
     else if (!token.startsWith("\\") && !stack.at(-1)?.startsWith("`")) stack.push(token);

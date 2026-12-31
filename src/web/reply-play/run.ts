@@ -2,7 +2,7 @@ import type { MessageId, SessionId } from "../../shared/index.ts";
 import { REPLY_PLAY } from "../limits.ts";
 import type { Step } from "./cover.ts";
 import type { BlockShape, Columns } from "./lines.ts";
-import { settledLength } from "./settled.ts";
+import { createSettledLength } from "./settled.ts";
 import { sourcePositions } from "./source.ts";
 
 /** Names one reply to the player. Where messages of several computers stand together, their numbers alone would not do. */
@@ -52,6 +52,7 @@ export class Run {
   readonly columns = new Map<number, Columns>();
   version = 0;
   private readonly listeners = new Set<() => void>();
+  private readonly settledLength = createSettledLength();
 
   constructor(sessionId: SessionId | null, now: number) {
     this.sessionId = sessionId;
@@ -90,7 +91,7 @@ export class Run {
   put(parts: readonly string[], whole: boolean): void {
     this.parts = parts;
     this.whole ||= whole;
-    const settled = this.whole ? this.text.length : Math.max(this.settled, settledLength(this.text));
+    const settled = this.whole ? this.text.length : Math.max(this.settled, this.settledLength(this.text));
     if (settled === this.settled && !whole) return;
     if (this.hasShown && this.shapes.length) {
       const { offsetAt } = sourcePositions(this.shapes, this.block);

@@ -6,7 +6,7 @@ import { FEISHU_CARD_MARKDOWN_JSON_BYTES, FEISHU_CARD_MAX_CHARS, FEISHU_CATCHUP_
 import type { RouterCommandRecord, RouterItem } from "../../shared/router.ts";
 import { parseLocalHref, sentFilesOf, type SentFile } from "../../shared/sent-files.ts";
 import { describeStep, STEP_TEXT } from "../../shared/step-labels.ts";
-import { markdownParser } from "../../shared/markdown.ts";
+import { MATH_ATTR, mathParser } from "../../shared/remark-math.ts";
 import type { FeishuChatBinding } from "./store.ts";
 
 export type FeishuOutboundIntent =
@@ -153,6 +153,8 @@ interface MdastNode {
   type: string;
   url?: string;
   alt?: string | null;
+  value?: string;
+  data?: { hProperties?: Record<string, unknown> };
   children?: MdastNode[];
   position?: { start: { offset?: number }; end: { offset?: number } };
 }
@@ -160,14 +162,14 @@ interface MdastNode {
 // Card Markdown only accepts uploaded image keys; any other image URL fails the whole card with 200570.
 const FEISHU_IMAGE_KEY = /^img_[\w-]+$/;
 const WEB_URL = /^https?:\/\//i;
-const MAY_CONTAIN_LINK = /\]\(|\]\[|<[a-z][a-z0-9+.-]*:/i;
+const MAY_NEED_EDIT = /\]\(|\]\[|<[a-z][a-z0-9+.-]*:|\$|\\[([]/i;
 
 const fileNameOf = (path: string) => path.split(/[\\/]/).filter((part) => part !== "").at(-1) ?? "";
 
 export function feishuCardMarkdown(text: string): string {
-  if (!MAY_CONTAIN_LINK.test(text)) return text;
+  if (!MAY_NEED_EDIT.test(text)) return text;
   const edits: { start: number; end: number; text: string }[] = [];
-  const visit = (node: MdastNode, inLink: boolean) => {
+  const visit = (node: MdastNode, inLink: boolean, isTop: boolean) => {
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
     if (start === undefined || end === undefined) return;
@@ -177,6 +179,13 @@ export function feishuCardMarkdown(text: string): string {
       const label = node.alt?.trim() || fileNameOf(url);
       if (WEB_URL.test(url) && !inLink) edits.push({ start, end: start + 1, text: "" });
       else edits.push({ start, end, text: label === "" ? "图片" : `图片「${label}」` });
+      return;
+    }
+    if (node.type === "math") {
+      // Cards have no formulas, and their Markdown would drop backslashes. A formula holds no backtick.
+      const raw = node.value ?? "";
+      const isBlock = isTop && node.data?.hProperties?.[MATH_ATTR] === "block";
+      edits.push({ start, end, text: isBlock ? `\`\`\`\n${raw}\n\`\`\`` : `\`${raw.replace(/\s+/g, " ")}\`` });
       return;
     }
     let linked = inLink;
@@ -193,9 +202,9 @@ export function feishuCardMarkdown(text: string): string {
         edits.push({ start, end: first, text: "" }, { start: last, end, text: "" });
       }
     }
-    for (const child of node.children ?? []) visit(child, linked);
+    for (const child of node.children ?? []) visit(child, linked, node.type === "root");
   };
-  visit(markdownParser.parse(text) as MdastNode, false);
+  visit(mathParser.parse(text) as MdastNode, false, false);
   if (edits.length === 0) return text;
   edits.sort((a, b) => b.start - a.start);
   let out = text;

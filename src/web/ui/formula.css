@@ -1,0 +1,27 @@
+@import "katex/dist/katex.min.css";
+
+[data-math="block"] {
+  overflow: auto hidden;
+  padding-block: 0.25em;
+}
+[data-math] .katex-display {
+  margin: 0;
+}
+[data-math="display"] {
+  display: inline-block;
+  max-width: 100%;
+  overflow: auto hidden;
+  padding-block: 0.25em;
+  vertical-align: middle;
+}
+.math-part {
+  display: inline-flex;
+  max-width: 100%;
+  /* KaTeX lets a part reach 2px out of its box. Without this room every small formula would scroll and lose its edges. */
+  margin: -2px;
+  padding: 2px;
+  overflow: auto hidden;
+}
+.markdown [data-math="block"] {
+  margin-block: 0.75em;
+}

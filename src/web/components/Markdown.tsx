@@ -6,6 +6,7 @@ import { deliverableOriginOfFile, isSentImage, FILE_EXPIRED_TEXT, sentFileUrl, t
 import { isChartLanguage } from "../charts/registry.ts";
 import { CHART_CLOSED_ATTR } from "../charts/remark-chart-blocks.ts";
 import { messagePlugins, SENT_FILE_ATTR } from "../markdown-files.ts";
+import { MarkdownMath } from "../ui/formula.tsx";
 import { FileCard } from "./Attachments.tsx";
 import { ChartBlock } from "./ChartBlock.tsx";
 import { codeElementOf, codeSource, CodeBlock, languageOf } from "./CodeBlock.tsx";
@@ -112,7 +113,7 @@ function Pre(props: ComponentProps<"pre">) {
 }
 
 // Module-level so parent rerenders do not remount inline images and cards.
-const COMPONENTS = { a: Link, img: Image, pre: Pre, table: Table };
+const COMPONENTS = { a: Link, img: Image, pre: Pre, table: Table, math: MarkdownMath };
 const NO_FILES: SentFile[] = [];
 
 export const Markdown = memo(function Markdown({ text, files = NO_FILES, messageId, reveal }: { text: string; files?: SentFile[]; messageId?: number; reveal?: boolean }) {

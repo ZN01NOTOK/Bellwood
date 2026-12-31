@@ -5,7 +5,7 @@ import { placeOfKey, useCardAnswer, useReadMutation } from "../../../data-view.t
 import type { StepForYou, WaitingCard } from "../../../data-view.ts";
 import { recommendedIndexOf } from "../../../decision-actions.ts";
 import { useClient } from "../../../device-scope.tsx";
-import { stripMarkdown } from "../../../plainText.ts";
+import { plainWords } from "../../../plainText.ts";
 import { useHubQueryClient } from "../../../query-client.ts";
 import { Question } from "../../../ui/question.tsx";
 import type { QuestionProps } from "../../../ui/question.tsx";
@@ -41,7 +41,7 @@ export function AskedQuestion({ card, computer, pages, takeFocus, isOver, onFold
   return (
     <Question
       id={card.key}
-      text={card.askMessageId === null ? stripMarkdown(`${question}\n\n${context ?? ""}`) : questionLineOf(question, context)}
+      text={card.askMessageId === null ? plainWords(`${question}\n\n${context ?? ""}`) : questionLineOf(question, context)}
       answers={answers}
       recommended={recommended === null ? null : answers[recommended] ?? null}
       onAnswer={(answer) => submit({ optionIndex: answers.indexOf(answer), note: "" })}

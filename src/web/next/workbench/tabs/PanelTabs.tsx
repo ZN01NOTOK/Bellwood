@@ -10,13 +10,10 @@ import { Strip } from "../../../ui/strip.tsx";
 import { TargetTabs } from "../../../ui/tabs.tsx";
 import type { RightColumnState } from "../use-right-column.ts";
 import { Loader } from "../../../ui/loader.tsx";
-import { useWorkAccess } from "../../../work-visit.ts";
-import { useWorkerRecord, workerMarkOf } from "../worker/worker-record.ts";
+import { headerStateOf } from "../worker/subject.ts";
 
 export function Mark({ device, id, state: { conversations, lookups } }: { device: string; id: number; state: ShellModel["state"] }) {
-  const now = useWorkerNow(device, id);
-  const { record } = useWorkerRecord(useWorkAccess(), id, now.guess ? conversations[id]?.workerId ?? null : null);
-  const state = workerMarkOf(now, record);
+  const state = headerStateOf(useWorkerNow(device, id));
   if (state) return <StateMark state={state} />;
   if (conversations[id]) return null;
   return lookups[id] === "missing" || lookups[id] === "error" ? <StateMark state="error" /> : <Loader />;

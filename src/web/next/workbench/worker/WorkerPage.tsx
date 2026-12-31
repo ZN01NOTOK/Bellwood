@@ -3,7 +3,7 @@ import { DEFAULT_AGENT_VENDOR, isAgentVendor } from "../../../../shared/index.ts
 import type { ConversationId } from "../../../../shared/index.ts";
 import { readonlyFallbackNoticeOf, workerMenuFactsOf } from "../../../components/WorkerDetail.tsx";
 import type { ShellContent, ShellModel } from "../../../components/WorkPanelShell.tsx";
-import { useDeviceRead, useWorkerNow } from "../../../data-view.ts";
+import { useDeviceRead, useWorkerNow, useWorkerRecord } from "../../../data-view.ts";
 import { projectDeviceLabel } from "../../../devices.ts";
 import { useModelCatalog } from "../../../models.tsx";
 import { sessionOf, workerPhaseOf } from "../../../selectors.ts";
@@ -15,8 +15,8 @@ import { useWorkAccess } from "../../../work-visit.ts";
 import type { ChatTarget } from "../../chat-place.ts";
 import type { PanelContent } from "../panel-content.ts";
 import type { SideChats } from "./side-chats.ts";
+import { headerStateOf } from "./subject.ts";
 import type { WorkerSubject } from "./subject.ts";
-import { useWorkerRecord, workerMarkOf } from "./worker-record.ts";
 import { WorkerPane } from "./WorkerPane.tsx";
 import type { ChatNotice } from "../../chat/index.tsx";
 
@@ -52,7 +52,7 @@ function useSubject({ state, current }: ShellModel, c: ShellContent, content: Wo
     pmId: content.kind === "side-chat-draft" ? content.draft.pmId : view?.conversation.pmId ?? null,
     title: view?.conversation.title ?? meta?.title ?? line?.title ?? "Worker",
     workerId,
-    state: workerMarkOf(now, record),
+    state: headerStateOf(now),
     session,
     isEnded: id !== null && workerPhaseOf(state, id) === "ended",
     isRunning: session?.activity === "stopping" || session?.status === "running" || session?.activity === "working" || session?.activity === "preparing",

@@ -22,4 +22,4 @@ export { WaitingProvider, useAllWaiting, useStepsForYou, useWaiting, useWaitingD
 export { lastHistoryTarget } from "./useAskHistory.ts";
 export { samePair, useWorkPage, type WorkResult } from "./useWorkPage.ts";
 export { placeOfKey, type StepForYou, type WaitingCard, type WaitingKind } from "./waiting-cards.ts";
-export { useWorkerNow, type WorkerNow } from "./worker-now.ts";
+export { useWorkerNow, useWorkerRecord, type WorkerNow } from "./worker-now.ts";

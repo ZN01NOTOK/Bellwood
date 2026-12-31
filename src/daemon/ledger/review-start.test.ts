@@ -20,6 +20,7 @@ import * as reviewTarget from "../git/review-target.ts";
 import { createReviewVerifyHandler, createSessionSendHandler, createWorktreeCreateHandler } from "../handlers.ts";
 import { listActions } from "../actions/index.ts";
 import { createSessionStore } from "../store/index.ts";
+import { workerMarks } from "../../../test/worker-marks.ts";
 import { workerOpsFixture } from "./test-helpers.ts";
 
 let f: ReturnType<typeof workerOpsFixture>;
@@ -523,6 +524,18 @@ it.each(["none", "user", "pm", "session", "end"] as const)("stops calling a veri
   expect(f.db.get("SELECT json_extract(evidence_json,'$.verification') state FROM worker_review_results WHERE pm_message_id=?", notice)).toEqual({ state: "verified" });
   expect(isCurrent(other.notice)).toBe(true);
   expect((await reviewOf(other.id)).currentVerdict).toBe("PASS");
+});
+
+it.each([
+  ["nothing", "done"], ["a message of the PM", "error"], ["a chat of the user", "error"], ["a new session", "error"],
+])("marks an ended reviewer the same everywhere when %s came after its verified PASS", async (later, mark) => {
+  const { id } = await verifiedReview();
+  if (later === "a message of the PM") f.hub("worker.send", { workerId: id, text: "more checks" });
+  if (later === "a chat of the user") answerChat(id, chat(id), "Sure");
+  if (later === "a new session") f.db.run("UPDATE agent_sessions SET generation=generation+1 WHERE id=?", f.sessionOf(id));
+  f.hub("worker.end", { workerId: id });
+  expect(workerMarks(f.ledger, f.pm.pm.id, id)).toEqual({ chat: mark, tab: mark, list: mark });
+  expect(workerMarks(f.ledger, f.pm.pm.id, id, { reload: true })).toEqual({ tab: mark, list: mark });
 });
 
 it("tells the PM once that a direct chat overtook a verified result it had not received", async () => {

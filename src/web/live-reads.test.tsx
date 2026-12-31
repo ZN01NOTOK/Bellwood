@@ -1,4 +1,4 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { createStore } from "zustand";
@@ -10,7 +10,14 @@ import { pmStopOf } from "./pm-stop.ts";
 import type { ReadsStore } from "./read-view.ts";
 import { applyChange, initialState, reducer, type HubState } from "./state.ts";
 import { changeOf, makeConvSnapshot, makeMessage, makePm, makeSession, makeSnapshot, makeSystemMessage, makeUserMessage, makeWorkerLine } from "./test-utils.ts";
+import { createClient } from "./client.ts";
+import { DeviceScope } from "./device-scope.tsx";
+import { WORK_REREAD_DELAY_MS } from "./limits.ts";
+import { queryClient } from "./query-client.ts";
+import { memberOf, reportOf, WorkWindowServer } from "./test-work-window.ts";
 import { deviceWaitingOf } from "./waiting-cards.ts";
+import { rereadWork } from "./work-refresh.ts";
+import { WorkContext, WorkVisit, type WorkAccess } from "./work-visit.ts";
 import { workerNowOf } from "./worker-now.ts";
 
 const QUOTA = "API Error: 429 rate_limit_error: You have hit your limit";
@@ -73,7 +80,8 @@ describe("what a Worker is doing now", () => {
     ["pending review", { lines: [report(5, { reportedVerdict: "PASS", reviewFact: { ...checked, verification: "pending" } }), ended(6)] }, { state: "failed", at: 5_000 }],
     ["review FAIL", { lines: [report(5, { reportedVerdict: "FAIL" }), ended(6)] }, { state: "failed", at: 5_000 }],
     ["verified FAIL", { lines: [report(5, { reportedVerdict: "FAIL", reviewFact: checked }), ended(6)] }, { state: "failed", at: 5_000 }],
-    ["verified review", { lines: [report(5, { reportedVerdict: "PASS", reviewFact: checked }), ended(6)] }, { state: "done", at: 5_000 }],
+    ["verified review", { lines: [report(5, { reportedVerdict: "PASS", reviewFact: checked }), ended(6)] }, { state: "done", at: 5_000, guess: true }],
+    ["verified review, then asked by the user", { lines: [report(5, { reportedVerdict: "PASS", reviewFact: checked }), ended(9)], own: [makeUserMessage({ id: 8, conversationId: WORKER, createdAt: 8_000 })] }, { state: "failed", at: 9_000 }],
     ["replaced FAIL, ended", { lines: [report(5, { reportedVerdict: "FAIL", reviewFact: { ...checked, replaced: true } }), ended(6)] }, { state: "failed", at: 5_000 }],
     ["verified review, then asked again", { lines: [report(5, { reportedVerdict: "PASS", reviewFact: checked }), ended(9)], own: [task(8)] }, { state: "failed", at: 9_000 }],
     ["replaced FAIL, open", { lines: [report(5, { reportedVerdict: "FAIL", reviewFact: { ...checked, replaced: true } })], turns: [turnOf({ id: 1, outcome: "ok" })] }, { state: "waiting", waitingFor: "pm", at: 20_000 }],
@@ -279,6 +287,37 @@ describe("reading them from a screen", () => {
     const rows = [{ askMessageId: 7, question: "Allow it", sandboxApprovalId: 11, createdAt: 7_000 }];
     set({ "": reducer(refused, { type: "waitingRead", pmId: 1, seq: refused.seq, partial: false, rows }), remote: refused });
     expect(result.current).toEqual([{ state: "waiting", at: 7_000, waitingFor: "you" }, { state: "working", at: null }]);
+  });
+
+  it("asks the ledger once whether the review of an ended Worker still holds, for every place that shows it", async () => {
+    const review = [report(5, { reportedVerdict: "PASS", reviewFact: checked }), ended(9)];
+    const server = new WorkWindowServer();
+    const replaced = reportOf(3, 5, { reportedVerdict: "PASS", reviewFact: { ...checked, replaced: true } });
+    server.ended = [memberOf(3, { conversationId: WORKER, status: "ended", outcome: "ended", latestReport: replaced })];
+    const client = createClient(null);
+    vi.spyOn(client, "fetchWorkPage").mockImplementation((_pmId, query) => server.answer(query));
+    const access: WorkAccess = {
+      pageId: "page", pmId: 1, pmConversationId: 1, online: true, denied: false, revision: "1", visible: true, visit: new WorkVisit({ view: "overview" }, "before"),
+      open: vi.fn(), back: vi.fn(), reset: vi.fn(), revoke: vi.fn(),
+    };
+    const read = (states: Record<string, HubState>, device: string | null = null) => {
+      const { wrapper: Reads } = fleet(states);
+      const wrapper = ({ children }: { children: ReactNode }) =>
+        <Reads><DeviceScope client={client} server={makeSnapshot().server}><WorkContext value={access}>{children}</WorkContext></DeviceScope></Reads>;
+      return renderHook(() => [useWorkerNow(device, WORKER), useWorkerNow(device, WORKER)].map(({ state }) => state), { wrapper }).result;
+    };
+    // An ordinary result needs no answer, and the ledger of this computer has none for another one.
+    expect(read({ "": workerState({ lines: [report(5), ended(9)] }) }).current).toEqual(["done", "done"]);
+    expect(read({ "": workerState({}), remote: workerState({ lines: review }) }, "remote").current).toEqual(["done", "done"]);
+    expect(server.log).toEqual([]);
+
+    const shown = read({ "": workerState({ lines: review }) });
+    await waitFor(() => expect(shown.current).toEqual(["failed", "failed"]));
+    act(() => rereadWork(queryClient, "", 1));
+    await act(() => new Promise((resolve) => setTimeout(resolve, WORK_REREAD_DELAY_MS + 5)));
+    expect(shown.current).toEqual(["failed", "failed"]);
+    expect(server.log).toEqual(["workers top"]);
+    queryClient.clear();
   });
 
   it("asks once for a Worker it does not know", () => {

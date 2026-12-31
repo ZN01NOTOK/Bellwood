@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { wrapScriptAsPlatformCli } from "../../../test/fake-cli-shim.ts";
+import { workerMarks } from "../../../test/worker-marks.ts";
 import type { DriverEvent } from "../../shared/driver.ts";
 import { createAgyDriver } from "../../vendors/agy/driver.ts";
 import type { FakeAcpTurnScript } from "../../vendors/_common/acp/fixtures/fake-acp-agent.ts";
@@ -662,6 +663,30 @@ describe("审查步骤只查不修", () => {
       sessionOf(docsWorkerId).conversation_id,
     )!.text;
     expect(firstDocsMsg).toContain("`a.ts:1` 游标翻页在最后一页重复返回上一条。");
+  });
+
+  it.each([
+    ["判 FAIL", "FAIL", {}, "error"],
+    ["判 PASS 并核对成功", "PASS", {}, "done"],
+    ["判 PASS 并核对成功，停在检查点", "PASS", { confirm: true }, "done"],
+    ["判 PASS，被审分支却动过", "PASS", { moved: true }, "error"],
+  ] as const)("审查%s后收工：聊天和标签页的标记一致，放行或取消任务图后也不变", async (_name, verdict, { confirm = false, moved = false }: { confirm?: boolean; moved?: boolean }, mark) => {
+    for (const close of ["worker.end", "graph.done", "graph.cancel"] as const) {
+      const { graph, wReview, impl, sha } = await startReview({ confirm });
+      await reportTurn(wReview, report({ summary: "查完了", verdict, sha }));
+      if (moved) git(repoDir, "push", "-f", "origin", `HEAD:refs/heads/${impl.branch}`);
+      if (verdict === "PASS") await runVerify();
+      const completed = stateOf(graphNow(graph.id).nodes[1]!) === "done";
+      if (close === "worker.end" && !completed) ledger.hubCall(lin.sessionId, close, { workerId: wReview });
+      if (close === "graph.done" && !completed) ledger.hubCall(lin.sessionId, close, { graphId: graph.id, nodeKey: "review" });
+      const marks = () => workerMarks(ledger, lin.pmId, wReview);
+      const reloaded = () => workerMarks(ledger, lin.pmId, wReview, { reload: true });
+      // 核对没成功却被放行的 PASS，步骤上不再记着，只有汇报原文说得出来。
+      if (close === "worker.end" || (close === "graph.done" && !moved)) expect([close, reloaded()]).toEqual([close, { tab: mark }]);
+      ledger.hubCall(lin.sessionId, "graph.cancel", { graphId: graph.id });
+      expect(workerRow(wReview).status).toBe("ended");
+      expect([close, marks()]).toEqual([close, { chat: mark, tab: mark }]);
+    }
   });
 
   it("审查因环境/分支异常无法完成时写状态=有问题且省略结论：按汇报有问题停下，不误报缺少结论", async () => {

@@ -62,6 +62,8 @@ export type GroupReportMeta = {
   turnMessageId?: number | null;
   sourceMessageId?: number | null;
   reportedVerdict?: ReviewVerdict | null;
+  /** What this result starts. Null when it starts nothing, as with a review in a task graph that was not verified. */
+  triggerKind?: (typeof import("./trigger-event.ts").TRIGGER_EVENT_KINDS)[number] | null;
   reportedCommit?: string | null;
 }
 export interface GroupReport extends Omit<GroupReportMeta, "taskGroupAtReport"> {

@@ -1,16 +1,10 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { workerOpsFixture } from "../src/daemon/ledger/test-helpers.ts";
 import type { WorkPage } from "../src/shared/task-groups.ts";
+import { web, workerMarks } from "./worker-marks.ts";
 
-// Loaded at run time, since the type check of this folder has no DOM.
-const web = (path: string) => import(new URL(`../src/web/${path}`, import.meta.url).href);
-const { workerLineOf } = await web("next/chat/messages/worker-line.ts");
 const { overFact } = await web("next/workbench/work/work-rows.ts");
 const { historyLines } = await web("next/workbench/work/group-order.ts");
-const { workerMarkOf } = await web("next/workbench/worker/worker-record.ts");
-const { workerOutcomesOf } = await web("selectors.ts");
-const { initialState, reducer } = await web("state.ts");
-const { workerNowOf } = await web("worker-now.ts");
 
 let f: ReturnType<typeof workerOpsFixture>;
 beforeEach(() => { f = workerOpsFixture(); });
@@ -41,24 +35,16 @@ const askAsUser = ({ id, workerConversationId }: Worker, text: string) => {
   f.end(id, { messageIds });
 };
 
-/** The mark of one Worker in every place of the desktop that lists it, each from what this ledger sends to the page. */
-function marksOf({ id, workerConversationId: conversationId }: Worker, reload = false) {
-  const snapshot = f.ledger.snapshot();
-  // After a reload the last messages of a busy project no longer hold the report.
-  if (reload) for (const row of snapshot.conversations) if (row.conversation.kind === "pm") Object.assign(row, { messages: [], hasMore: true });
-  const state = reducer(initialState, { type: "loaded", snapshot });
-  const now = workerNowOf(state, conversationId);
-  const said = workerOutcomesOf(state, conversationId).at(-1);
+/** The mark of one Worker in every place of the desktop that lists it. */
+function marksOf({ id }: Worker, reload = false) {
   const page = (query: object) => f.ledger.taskGroupPage(f.pm.pm.id, query) as WorkPage;
   const done = page({ window: "completed" });
-  const found = page({ window: "workers", search: `#${id}` });
   const group = f.db.get<{ id: number }>("SELECT max(id) id FROM task_groups")!.id;
   const [member] = historyLines([page({ window: "members", section: "history", groupId: group })], f.now());
   const item = done.kind === "completed" ? done.items[0] : undefined;
   if (item?.kind !== "worker" || item.workerId !== id || member?.workerId !== id) throw new Error("The Worker is not listed");
   return {
-    ...(said ? { chat: workerLineOf(said.line, said.at, now, f.now()).state } : {}),
-    tab: workerMarkOf(now, found.kind === "workers" ? found.items[0] : undefined),
+    ...workerMarks(f.ledger, f.pm.pm.id, id, { reload }),
     done: overFact(item.latestReport, item.failure, item.outcome, "").state,
     member: member.fact.state,
   };
@@ -84,7 +70,7 @@ it.each<[string, string, (worker: Worker) => void, boolean?]>([
   const worker = start(natural);
   work(worker);
   f.hub("worker.end", { workerId: worker.id });
-  const listed = { tab: mark, done: mark, member: mark };
+  const listed = { tab: mark, list: mark, done: mark, member: mark };
   const said = workerOutcomes(worker) > 0;
   expect(marksOf(worker)).toEqual(said ? { ...listed, chat: mark } : listed);
   expect(marksOf(worker, true)).toEqual(listed);

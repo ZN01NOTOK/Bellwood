@@ -22,7 +22,8 @@ export function stateDirDenyRule(stateDir: string): string {
 export const WORKER_ENV: Readonly<Record<string, string>> = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
 
 // Print mode hides the Artifact tool and /design unless this undocumented switch is set (claude 2.1.354).
-const ARTIFACT_ENV: Readonly<Record<string, string>> = { CLAUDE_CODE_ARTIFACT: "1" };
+// Comments are off because a page comment can start a turn that never passed through Bellwood's input flow.
+const ARTIFACT_ENV: Readonly<Record<string, string>> = { CLAUDE_CODE_ARTIFACT: "1", CLAUDE_CODE_ARTIFACT_COMMENTS: "0" };
 
 interface SessionReadonlyInput {
   policy: ReadonlyPolicy;

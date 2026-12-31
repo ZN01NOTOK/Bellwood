@@ -366,7 +366,7 @@ async function flags(t: TestContext, browser: Browser, dir: string, theme: "dark
   await mark(live, "waiting");
   assert.match(await live.ariaSnapshot(), /Flagged for PM/);
   await prior.waitFor();
-  assert.equal(await prior.locator("[data-mark=done]").count(), 0);
+  await mark(prior, "done");
   await live.press("Enter");
   await page.waitForURL(url => url.hash === "#/w/" + ids.conversation);
   await mark(panel(page).locator("header"), "waiting");
@@ -388,7 +388,7 @@ async function flags(t: TestContext, browser: Browser, dir: string, theme: "dark
   await search(page).fill("trial");
   await mark(live, "waiting");
   await prior.waitFor();
-  assert.equal(await prior.locator("[data-mark=done]").count(), 0);
+  await mark(prior, "done");
 }
 
 async function liveEvidence(t: TestContext, browser: Browser, dir: string) {
@@ -785,7 +785,7 @@ async function changes(t: TestContext, browser: Browser, dir: string) {
   for (const workerId of [ids.legacy! - 1, ids.legacy! - 2]) ledger.hubCall(session, "worker.end", { workerId });
   await done(page).click();
   const old = row(page, "worker:" + (ids.legacy! - 1));
-  await old.getByText("Cancelled").waitFor();
+  await mark(old, "done");
   await old.click();
   await panel(page).getByText(/^Ended /).first().waitFor();
   await workTab(page).click();
@@ -1398,8 +1398,7 @@ async function legacyEvidence(t: TestContext, browser: Browser, dir: string) {
     assert.match(await legacy(0).ariaSnapshot(), /Review failed/);
     for (const i of [0, 1, 2]) {
       await legacy(i).waitFor();
-      assert.equal(await legacy(i).locator("[data-mark=done]").count(), i === 1 ? 1 : 0);
-      assert.equal(await legacy(i).locator("[data-mark=error]").count(), i === 0 ? 1 : 0);
+      assert.equal(await legacy(i).locator(i === 2 ? "[data-mark=cancelled]" : "[data-mark=error]").count(), 1);
     }
   };
   assert.equal(await button(page, /Side discussion/).count(), 0);
@@ -1408,7 +1407,7 @@ async function legacyEvidence(t: TestContext, browser: Browser, dir: string) {
   assert.match(await legacy(2).innerText(), /Cancelled/);
   const side = button(page, /Side discussion/);
   await side.waitFor();
-  assert.equal(await side.locator("[data-mark]").count(), 0);
+  await mark(side, "done");
   await shot(page, "legacy");
   await page.setViewportSize({ width: 320, height: 800 });
   await check();

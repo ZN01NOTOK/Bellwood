@@ -25,13 +25,16 @@ export interface WorkerSubject {
 export const headingOf = ({ kind, workerId, title }: Pick<WorkerSubject, "kind" | "workerId" | "title">): string =>
   kind === "worker" && workerId !== null ? workerName(workerId, title) : title;
 
+/** Null only for a conversation that is not loaded, and for a side chat that waits for nobody. */
 export function headerStateOf({ state, waitingFor }: WorkerNow): TargetState | null {
   switch (state) {
     case "working": return "working";
     case "waiting": return waitingFor === "you" ? "needsYou" : "waiting";
     case "failed": return "error";
-    case "done": return "done";
-    default: return null;
+    case "done":
+    case "cancelled": return state;
+    case "open": return "notDone";
+    case "unknown": return null;
   }
 }
 

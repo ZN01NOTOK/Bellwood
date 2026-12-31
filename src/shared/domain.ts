@@ -587,6 +587,7 @@ export type WorkerMessageMeta = SideChatMessageMeta & import("./task-groups.ts")
   quiet?: true;
   toldIn?: MessageId;
   endPurpose?: "empty_group" | "sandbox_rejected";
+  finalResult?: MessageId | "unknown" | null;
   status: WorkerLineStatus | null;
   summary: string | null;
   directChatSummary?: string;

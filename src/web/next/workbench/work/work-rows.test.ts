@@ -1,10 +1,10 @@
 import { expect, it } from "vitest";
-import type { GroupEvent, GroupMember, WorkPage } from "../../../../shared/task-groups.ts";
+import type { GroupEvent, GroupMember, GroupReport, WorkPage } from "../../../../shared/task-groups.ts";
 import type { WorkerEntry } from "../../../selectors.ts";
 import { liveOf, memberOf, reportOf } from "../../../test-work-window.ts";
 import { activeLines, homeLines } from "./group-order.ts";
 import { dayAndTime, timeOrDay } from "./times.ts";
-import { activeFact, endedFact, eventFact, overFact } from "./work-rows.ts";
+import { activeFact, endedFact, eventFact } from "./work-rows.ts";
 
 const GROUP = { id: 12, name: "Payment fixes" };
 const NOW = new Date(2026, 10, 24, 15).getTime();
@@ -30,7 +30,7 @@ it.each<[string, Partial<GroupMember>, object]>([
 });
 
 it("claims nothing for an activity that is not known", () => {
-  expect(activeFact(memberOf(1, { activity: null }))).toEqual({ end: "Active", rank: 4, timed: false });
+  expect(activeFact(memberOf(1, { activity: null }))).toEqual({ state: "notDone", end: "Active", rank: 4, timed: false });
 });
 
 it("follows the live list, unless that says the Worker is over before the group does", () => {
@@ -40,20 +40,43 @@ it("follows the live list, unless that says the Worker is over before the group 
   expect(activeFact(null, liveOf(member, GROUP, { tone: "danger" }))).toMatchObject({ state: "error", end: "Failed" });
 });
 
-it("checks a Worker that says its work is done, and none that gave up, failed or was cancelled", () => {
+it("tells a normal end from work that failed, was not verified or was cancelled", () => {
+  const fact = { sha: "a".repeat(40), verification: "verified", reason: null, checkedAt: 1 } as const;
   const ended = (over: Partial<GroupMember>) => endedFact(memberOf(1, { status: "ended", endedAt: at(24, 14, 32), ...over }), NOW);
-  expect(ended({ latestReport: report, outcome: "ended" })).toEqual({ end: "14:32" });
-  expect(ended({ latestReport: report, outcome: "cancelled" })).toEqual({ end: "Cancelled" });
-  expect(ended({ latestReport: report })).toEqual({ state: "done", end: "14:32" });
-  expect(ended({ latestReport: { ...report, reportedCommit: "7c1e0f4" } })).toEqual({ state: "done", end: "14:32" });
-  expect(ended({ latestReport: { ...report, reportedVerdict: "PASS" } })).toEqual({ state: "done", end: "14:32" });
-  expect(ended({ latestReport: { ...report, reportedVerdict: "FAIL" } })).toEqual({ state: "error", end: "Review failed" });
-  expect(ended({ latestReport: { ...report, status: "problem" } })).toEqual({ end: "14:32" });
+  const answered = (over: Partial<GroupReport>, outcome?: GroupMember["outcome"]) => ended({ latestReport: { ...report, ...over }, outcome });
+  const done = { state: "done", end: "14:32" };
+  const words = { status: "unformatted", summary: "Fixed" } as const;
+  for (const outcome of ["done", "ended", undefined] as const) {
+    for (const over of [{}, { status: "problem" }, words, { ...words, summary: " " }, { reportedCommit: "7c1e0f4" }, { reportedVerdict: "PASS", reviewFact: fact }] as const) {
+      expect(answered(over, outcome)).toEqual(done);
+    }
+    expect(answered({ reportedVerdict: "PASS" }, outcome)).toEqual({ state: "error", end: "Review not verified" });
+    expect(answered({ reportedVerdict: "PASS", reviewFact: { ...fact, verification: "pending" } }, outcome)).toEqual({ state: "error", end: "Verification pending" });
+    expect(answered({ reportedVerdict: "FAIL", reviewFact: { ...fact, replaced: true } }, outcome)).toEqual({ state: "error", end: "Review superseded" });
+    expect(answered({ reportedVerdict: "FAIL", reviewFact: fact }, outcome)).toEqual({ state: "error", end: "Review failed" });
+    expect(answered({ status: "gave_up" }, outcome)).toEqual({ state: "error", end: "Gave up" });
+  }
+  expect(answered({ ...words, summary: "" }, "cancelled")).toEqual(done);
+  for (const over of [{}, words]) expect(answered(over, "cancelled")).toEqual({ state: "cancelled", end: "Cancelled" });
+  expect(ended({ outcome: "cancelled" })).toEqual({ state: "cancelled", end: "Cancelled" });
+  expect(ended({})).toEqual({ state: "cancelled", end: "Cancelled" });
+  expect(ended({ outcome: "ended" })).toEqual(done);
   expect(ended({ latestReport: report, failure: "turn_failed" })).toEqual({ state: "error", end: "Turn failed" });
-  expect(overFact(report, undefined, "cancelled", "14:32")).toEqual({ end: "Cancelled" });
-  expect(ended({})).toEqual({ end: "14:32" });
-  expect(ended({ latestReport: { ...report, status: "gave_up" }, outcome: "failed" })).toEqual({ state: "error", end: "Gave up" });
-  expect(ended({ endedAt: at(23, 9, 5) })).toEqual({ end: "Yesterday" });
+  expect(ended({ outcome: "ended", endedAt: at(23, 9, 5) })).toEqual({ state: "done", end: "Yesterday" });
+});
+
+it("has a mark for every Worker, whatever its record says", () => {
+  const facts = [undefined, ...(["pending", "verified", "invalid", "unavailable", "superseded"] as const).map((verification) => ({ sha: "a", verification, reason: null, checkedAt: null }))];
+  const reports = [null, ...([null, "done", "problem", "gave_up", "unformatted"] as const).flatMap((status) => [null, "", "Fixed"].flatMap((summary) =>
+    [null, "PASS", "FAIL"].flatMap((verdict) => facts.map((reviewFact): GroupReport => ({ ...report, status, summary, reportedVerdict: verdict as GroupReport["reportedVerdict"], reviewFact })))))];
+  const marks = new Set<string | undefined>();
+  for (const latestReport of reports) {
+    for (const failure of [undefined, "turn_failed", "worktree_failed"] as const) {
+      for (const outcome of [undefined, "done", "ended", "cancelled", "failed"] as const) marks.add(endedFact({ latestReport, failure, outcome, endedAt: null }, NOW).state);
+      for (const activity of [null, "idle", "working", "preparing", "background", "stopping"] as const) marks.add(activeFact(memberOf(1, { latestReport, failure, activity })).state);
+    }
+  }
+  expect(marks).toEqual(new Set(["done", "error", "cancelled", "waiting", "working", "notDone"]));
 });
 
 it("writes a time by how far back it is", () => {

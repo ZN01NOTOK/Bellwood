@@ -9,11 +9,17 @@ import { StateMark } from "../../../ui/status-glyphs.tsx";
 import { Strip } from "../../../ui/strip.tsx";
 import { TargetTabs } from "../../../ui/tabs.tsx";
 import type { RightColumnState } from "../use-right-column.ts";
-import { headerStateOf } from "../worker/subject.ts";
+import { Loader } from "../../../ui/loader.tsx";
+import { useWorkAccess } from "../../../work-visit.ts";
+import { useWorkerRecord, workerMarkOf } from "../worker/worker-record.ts";
 
-export function Mark({ device, id }: { device: string; id: number }) {
-  const state = headerStateOf(useWorkerNow(device, id));
-  return state && <StateMark state={state} />;
+export function Mark({ device, id, state: { conversations, lookups } }: { device: string; id: number; state: ShellModel["state"] }) {
+  const now = useWorkerNow(device, id);
+  const { record } = useWorkerRecord(useWorkAccess(), id, now.guess ? conversations[id]?.workerId ?? null : null);
+  const state = workerMarkOf(now, record);
+  if (state) return <StateMark state={state} />;
+  if (conversations[id]) return null;
+  return lookups[id] === "missing" || lookups[id] === "error" ? <StateMark state="error" /> : <Loader />;
 }
 
 const names: Record<string, string> = {
@@ -44,7 +50,7 @@ export function PanelTabs({ tabs, model, leading, children, onHide }: {
     const id = Number(key.slice(2));
     const view = model.state.conversations[id];
     const title = view?.conversation.kind === "worker" && view.conversation.pmId === tabs.list.pmId ? view.conversation.title : "Worker";
-    return { key, identity, title, mark: <Mark device={model.current.key} id={id} /> };
+    return { key, identity, title, mark: <Mark device={model.current.key} id={id} state={model.state} /> };
   });
   return (
     <TargetTabs key={tabs.owner} items={items} selected={tabs.key} onPick={tabs.open} onRemove={tabs.close} onHide={onHide} leading={leading}>

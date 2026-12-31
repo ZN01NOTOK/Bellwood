@@ -44,8 +44,11 @@ export const historyLines = (history: readonly WorkPage[], today: number): Membe
 // Always the same list, which is what the shared order is kept under.
 const NO_GRAPHS: readonly TaskGraph[] = [];
 
+/** Nobody is in the group now, so its row shows the icon of a group and no state. */
+interface IdleFact { readonly state?: undefined; readonly end: string }
+
 export type HomeLine =
-  | { readonly kind: "group"; readonly key: string; readonly groupId: number; readonly name: string; readonly fact: RowFact }
+  | { readonly kind: "group"; readonly key: string; readonly groupId: number; readonly name: string; readonly fact: RowFact | IdleFact }
   | { readonly kind: "worker"; readonly key: string; readonly conversationId: number; readonly name: string; readonly fact: ActiveFact };
 
 const singleLine = (worker: WorkerEntry): HomeLine => ({

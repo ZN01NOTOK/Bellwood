@@ -3,7 +3,7 @@ import { DEFAULT_AGENT_VENDOR, isAgentVendor } from "../../../../shared/index.ts
 import type { ConversationId } from "../../../../shared/index.ts";
 import { readonlyFallbackNoticeOf, workerMenuFactsOf } from "../../../components/WorkerDetail.tsx";
 import type { ShellContent, ShellModel } from "../../../components/WorkPanelShell.tsx";
-import { useDeviceRead, useWorkerNow, useWorkPage } from "../../../data-view.ts";
+import { useDeviceRead, useWorkerNow } from "../../../data-view.ts";
 import { projectDeviceLabel } from "../../../devices.ts";
 import { useModelCatalog } from "../../../models.tsx";
 import { sessionOf, workerPhaseOf } from "../../../selectors.ts";
@@ -15,8 +15,8 @@ import { useWorkAccess } from "../../../work-visit.ts";
 import type { ChatTarget } from "../../chat-place.ts";
 import type { PanelContent } from "../panel-content.ts";
 import type { SideChats } from "./side-chats.ts";
-import { headerStateOf } from "./subject.ts";
 import type { WorkerSubject } from "./subject.ts";
+import { useWorkerRecord, workerMarkOf } from "./worker-record.ts";
 import { WorkerPane } from "./WorkerPane.tsx";
 import type { ChatNotice } from "../../chat/index.tsx";
 
@@ -42,8 +42,7 @@ function useSubject({ state, current }: ShellModel, c: ShellContent, content: Wo
   const isSideChat = id === null || view?.workerKind === "side_chat";
   const workerId = meta?.workerId ?? view?.workerId ?? line?.workerId ?? null;
   const isLookedUp = view !== undefined && access?.pmId === view.conversation.pmId && workerId !== null && !isSideChat && !findBoundTaskNode(c.railGraphs, workerId);
-  const records = useWorkPage(access, isLookedUp ? { window: "workers", search: `#${workerId}` } : null);
-  const record = isLookedUp && records.first?.kind === "workers" ? records.first.items.find((item) => item.conversationId === id && item.workerId === workerId) : undefined;
+  const { list: records, record } = useWorkerRecord(access, id, isLookedUp ? workerId : null);
   const group = !isSideChat && !access?.completedOnly && !access?.denied ? meta?.taskGroup ?? record?.taskGroup : undefined;
   const isReadonly = isSideChat || line?.readonly === true;
   const subject: WorkerSubject = {
@@ -53,7 +52,7 @@ function useSubject({ state, current }: ShellModel, c: ShellContent, content: Wo
     pmId: content.kind === "side-chat-draft" ? content.draft.pmId : view?.conversation.pmId ?? null,
     title: view?.conversation.title ?? meta?.title ?? line?.title ?? "Worker",
     workerId,
-    state: headerStateOf(now),
+    state: workerMarkOf(now, record),
     session,
     isEnded: id !== null && workerPhaseOf(state, id) === "ended",
     isRunning: session?.activity === "stopping" || session?.status === "running" || session?.activity === "working" || session?.activity === "preparing",

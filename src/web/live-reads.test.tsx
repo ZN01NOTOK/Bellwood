@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { createStore } from "zustand";
 import type { TurnSummary } from "../shared/turn.ts";
-import type { Message, SandboxApprovalSummary } from "../shared/index.ts";
+import { workerEventOf, type Message, type SandboxApprovalSummary } from "../shared/index.ts";
 import type { DeviceRead, DeviceView } from "./devices.ts";
 import { DeviceReadsProvider, usePmStop, useWorkerNow, type PmStop, type WorkerNow } from "./data-view.ts";
 import { pmStopOf } from "./pm-stop.ts";
@@ -40,7 +40,8 @@ function workerState({ lines = [], session = { activity: "idle" }, own = [], tur
 const task = (id: number, status: Message["status"] = "replied") => makeMessage({ id, conversationId: WORKER, sender: "pm", status, createdAt: id * 1_000 });
 const report = (id: number, line: Line = {}) => lineOf(id, { event: "report", status: "done", ...line });
 const checked = { sha: "a".repeat(40), verification: "verified", reason: null, checkedAt: 5_000 } as const;
-const ended = (id: number) => lineOf(id, { event: "ended", status: null });
+const ended = (id: number, line: Line = {}) => lineOf(id, { event: "ended", status: null, ...line });
+const words = { status: "unformatted", summary: "Fixed" } as const;
 
 describe("what a Worker is doing now", () => {
   it.each([
@@ -51,16 +52,30 @@ describe("what a Worker is doing now", () => {
     ["flagged", { lines: [report(5, { status: "problem" })] }, { state: "waiting", waitingFor: "pm", at: 5_000 }],
     ["gave up", { lines: [report(5, { status: "gave_up" })] }, { state: "failed", at: 5_000 }],
     ["failed turn", { turns: [turnOf({ id: 1 })] }, { state: "failed", at: 20_000 }],
-    ["no session", { session: null }, { state: "unknown", at: null }],
+    ["no session", { session: null }, { state: "open", at: null }],
     ["idle side chat", { kind: "side_chat" as const }, { state: "unknown", at: null }],
-    ["ended without a report", { lines: [ended(6)] }, { state: "ended", at: 6_000 }],
+    ["ended, and no report is loaded", { lines: [ended(6)] }, { state: "done", at: 6_000, guess: true }],
+    ["ended without an answer", { lines: [ended(6, { finalResult: null })] }, { state: "cancelled", at: 6_000, guess: true }],
+    ["ended side chat", { kind: "side_chat" as const, lines: [ended(6)] }, { state: "done", at: 6_000 }],
     ["reported done and ended", { lines: [report(5), ended(6)] }, { state: "done", at: 5_000 }],
-    ["unverified PASS", { lines: [report(5, { reportedVerdict: "PASS" }), ended(6)] }, { state: "ended", at: 6_000 }],
-    ["unverified commit", { lines: [report(5, { reportedCommit: "a".repeat(40) }), ended(6)] }, { state: "ended", at: 6_000 }],
+    ["unverified PASS", { lines: [report(5, { reportedVerdict: "PASS" }), ended(6)] }, { state: "failed", at: 5_000 }],
+    ["PASS of a completed step", { lines: [report(5, { reportedVerdict: "PASS", completedStep: true }), ended(6)] }, { state: "done", at: 5_000 }],
+    ["reported a commit", { lines: [report(5, { reportedCommit: "a".repeat(40) }), ended(6)] }, { state: "done", at: 5_000 }],
+    ["answered and ended", { lines: [report(5, words), ended(6, { finalResult: 5 })] }, { state: "done", at: 5_000 }],
+    ["answered, then asked by the user", { lines: [report(5, words), ended(9, { finalResult: 5 })], own: [task(8)] }, { state: "done", at: 5_000 }],
+    ["answered, ended before the next answer", { lines: [report(5, words), ended(6, { finalResult: null })] }, { state: "cancelled", at: 6_000 }],
+    ["answered, not known whether to the last task", { lines: [report(5, words), ended(6, { finalResult: "unknown" })] }, { state: "done", at: 5_000 }],
+    ["answered after what was kept", { lines: [report(4, words), report(5, words), ended(6, { finalResult: 4 })] }, { state: "done", at: 4_000 }],
+    ["answered without a record of the end", { lines: [report(5, words), ended(6)] }, { state: "done", at: 5_000 }],
+    ["flagged a problem and ended", { lines: [report(5, { status: "problem" }), ended(6, { finalResult: 5 })] }, { state: "done", at: 5_000 }],
+    ["left no words", { lines: [report(5, { ...words, summary: "" }), ended(6, { finalResult: null })] }, { state: "done", at: 5_000 }],
+    ["left no words, then asked again", { lines: [report(5, { ...words, summary: "" }), ended(9, { finalResult: null })], own: [task(8)] }, { state: "cancelled", at: 9_000 }],
+    ["pending review", { lines: [report(5, { reportedVerdict: "PASS", reviewFact: { ...checked, verification: "pending" } }), ended(6)] }, { state: "failed", at: 5_000 }],
     ["review FAIL", { lines: [report(5, { reportedVerdict: "FAIL" }), ended(6)] }, { state: "failed", at: 5_000 }],
     ["verified FAIL", { lines: [report(5, { reportedVerdict: "FAIL", reviewFact: checked }), ended(6)] }, { state: "failed", at: 5_000 }],
-    ["verified review", { lines: [report(5, { reviewFact: checked }), ended(6)] }, { state: "ended", at: 6_000 }],
-    ["replaced FAIL, ended", { lines: [report(5, { reportedVerdict: "FAIL", reviewFact: { ...checked, replaced: true } }), ended(6)] }, { state: "ended", at: 6_000 }],
+    ["verified review", { lines: [report(5, { reportedVerdict: "PASS", reviewFact: checked }), ended(6)] }, { state: "done", at: 5_000 }],
+    ["replaced FAIL, ended", { lines: [report(5, { reportedVerdict: "FAIL", reviewFact: { ...checked, replaced: true } }), ended(6)] }, { state: "failed", at: 5_000 }],
+    ["verified review, then asked again", { lines: [report(5, { reportedVerdict: "PASS", reviewFact: checked }), ended(9)], own: [task(8)] }, { state: "failed", at: 9_000 }],
     ["replaced FAIL, open", { lines: [report(5, { reportedVerdict: "FAIL", reviewFact: { ...checked, replaced: true } })], turns: [turnOf({ id: 1, outcome: "ok" })] }, { state: "waiting", waitingFor: "pm", at: 20_000 }],
     ["superseded FAIL, open", { lines: [report(5, { reportedVerdict: "FAIL", reviewFact: { ...checked, verification: "superseded" } })] }, { state: "waiting", waitingFor: "pm", at: null }],
   ] satisfies [string, Parameters<typeof workerState>[0], WorkerNow][])("%s", (_name, input, expected) => {
@@ -71,7 +86,20 @@ describe("what a Worker is doing now", () => {
     const fail = report(5, { reportedVerdict: "FAIL" });
     expect(workerNowOf(workerState({ lines: [fail], own: [task(8)], session: { activity: "working" } }), WORKER).state).toBe("working");
     expect(workerNowOf(workerState({ lines: [fail], own: [task(8, "queued")] }), WORKER)).toEqual({ state: "working", at: 8_000 });
-    expect(workerNowOf(workerState({ lines: [report(5), ended(9)], own: [task(8)] }), WORKER)).toEqual({ state: "ended", at: 9_000 });
+    expect(workerNowOf(workerState({ lines: [report(5), ended(9)], own: [task(8)] }), WORKER)).toEqual({ state: "cancelled", at: 9_000 });
+  });
+
+  it("knows how a Worker ended when only its last line came along", () => {
+    const at = 9_000;
+    const state = (finalResult: number | null) => reducer(initialState, { type: "loaded", snapshot: makeSnapshot({
+      pms: [makePm({ id: 1 })],
+      conversations: [makeConvSnapshot([report(5, words)], { hasMore: true, conversation: { id: 1, pmId: 1 } }), {
+        ...makeConvSnapshot([], { workerId: 3, workerEnded: true, conversation: { kind: "worker", id: WORKER, pmId: 1 } }),
+        workerLine: { messageId: 9, at, endedAt: at, line: workerEventOf(ended(9, { finalResult }))! },
+      }],
+    }) });
+    expect(workerNowOf(state(5), WORKER)).toEqual({ state: "done", at: 5_000 });
+    expect(workerNowOf(state(null), WORKER)).toEqual({ state: "cancelled", at });
   });
 
   it("waits for the user while a sandbox request is open", () => {
@@ -163,7 +191,7 @@ describe("a sandbox request that an older computer lists by number alone", () =>
     const answered = applyChange(back, changeOf(11, "message.updated", { message: request({ answered: true }) }));
     const over = applyChange(back, changeOf(11, "worker.ended", { pmId: 1, workerId: 3, conversationId: WORKER, endedAt: 12_000 }));
     expect(seen(list(answered))).toMatchObject({ approvals: [], now: working });
-    expect(seen(list(over))).toMatchObject({ approvals: [], now: { state: "ended" } });
+    expect(seen(list(over))).toMatchObject({ approvals: [], now: { state: "done", guess: true } });
   });
 });
 

@@ -1,3 +1,4 @@
+import { plainReportOf } from "../../../../shared/worker.ts";
 import { isReadOnly } from "../../../devices.ts";
 import type { DeviceRead } from "../../../devices.ts";
 import { archiveDaysLeft, formatAgo, formatTime } from "../../../format.ts";
@@ -28,7 +29,7 @@ function closedWorker({ now, phase, outcome }: NonNullable<ClosedFacts["worker"]
   // A result that later work replaced is not what this Worker ended with.
   const event = now.state === "done" || now.state === "failed" ? outcome?.line.event : undefined;
   if (event === "worktree_failed") return { kind: "no-worktree", text: "Couldn’t create its worktree" };
-  if (event === "report") return { kind: "reported", text: at("Reported", outcome!.at, time) };
+  if (event === "report" && plainReportOf(outcome!.line) !== "empty") return { kind: "reported", text: at("Reported", outcome!.at, time) };
   return { kind: "ended", text: at("Ended", now.at, time) };
 }
 

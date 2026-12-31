@@ -12,7 +12,7 @@ import { changeOf, makeConvSnapshot, makeMessage, makePm, makeSession, makeSnaps
 import { workItemsOf } from "./work-overview-model.ts";
 import { useWorkPage } from "./useWorkPage.ts";
 import { WorkVisit, type WorkAccess } from "./work-visit.ts";
-import { activityFact, groupSummary, reportLabel, reportStatus, sourceLabel } from "./worker-facts.ts";
+import { activityFact, endStatus, groupSummary, reportLabel, reportStatus, sourceLabel } from "./worker-facts.ts";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -99,24 +99,26 @@ it("distinguishes a queued first task from missing activity and excludes side ch
   expect(workers.slice(2).every(w => w.preparing === undefined && w.activityUnknown === undefined)).toBe(true);
 });
 
-it("keeps failures, unverified reviews and bare endings separate from reported success", () => {
+it("keeps failures, unverified reviews and cancelled work separate from a normal end", () => {
   const report: GroupReport = { workerId: 2, pmConversationId: 1, messageId: 9, createdAt: 10,
     summary: null, status: "done", source: { kind: "ungrouped" } };
-  expect(reportStatus(report, undefined, "done")).toBe("done");
-  expect(reportStatus(report, undefined, "ended")).toBe("done");
   expect(reportStatus(report)).toBeNull();
-  expect(reportStatus(null, undefined, "ended")).toBeNull();
-  expect(reportStatus(null, undefined, "done")).toBeNull();
-  expect(reportStatus(report, undefined, "cancelled")).toBe("cancelled");
-  expect(reportStatus(report, "turn_failed", "done")).toBe("failed");
-  expect(reportStatus(report, "worktree_failed", "cancelled")).toBe("failed");
-  const withReport = (patch: Partial<GroupReport>) => reportStatus({ ...report, ...patch }, undefined, "done");
+  expect(reportStatus({ ...report, status: "problem" })).toBe("flagged");
+  expect(endStatus(null, undefined, "ended")).toBe("done");
+  expect(endStatus(null, undefined, "done")).toBe("done");
+  expect(endStatus(null)).toBe("cancelled");
+  expect(endStatus(report, undefined, "cancelled")).toBe("cancelled");
+  expect(endStatus(report, "turn_failed", "failed")).toBe("failed");
+  expect(endStatus(null, undefined, "failed")).toBe("failed");
+  const withReport = (patch: Partial<GroupReport>) => endStatus({ ...report, ...patch }, undefined, "ended");
+  expect(withReport({})).toBe("done");
   expect(withReport({ reportedVerdict: "FAIL" })).toBe("failed");
-  expect(withReport({ reportedVerdict: "PASS" })).toBeNull();
-  expect(withReport({ reportedCommit: "a".repeat(40) })).toBeNull();
+  expect(withReport({ reportedVerdict: "PASS" })).toBe("failed");
+  expect(withReport({ reportedCommit: "a".repeat(40) })).toBe("done");
   expect(withReport({ status: "gave_up" })).toBe("failed");
-  expect(withReport({ status: "problem" })).toBe("flagged");
-  expect(withReport({ status: "unformatted" })).toBeNull();
+  expect(withReport({ status: "problem" })).toBe("done");
+  expect(withReport({ status: "unformatted" })).toBe("done");
+  expect(withReport({ status: "unformatted", summary: "Fixed" })).toBe("done");
 });
 
 it("keeps the phone history count and group status", () => {

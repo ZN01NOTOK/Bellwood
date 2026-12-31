@@ -1,6 +1,7 @@
 import type * as React from "react";
 import { cn } from "../lib/utils.ts";
 import type { WorkStatus } from "../work-status.ts";
+import { CircleX } from "./target-icons.ts";
 
 // The only definition of work-status glyphs and the busy spinner; every surface renders through these.
 // Geometry is one 16px grid, one radius and one stroke, so all rings and marks read at the same size.
@@ -89,7 +90,7 @@ export function BusyIcon({ className, ...props }: React.SVGProps<SVGSVGElement>)
 }
 
 /** The states of the target look. Three dots show work and waiting, and only work moves. */
-export type TargetState = "working" | "needsYou" | "waiting" | "error" | "notDone" | "done";
+export type TargetState = "working" | "needsYou" | "waiting" | "error" | "notDone" | "done" | "cancelled" | "skipped";
 
 const TARGET_STATE_LABELS: Readonly<Record<TargetState, string>> = {
   working: "Working",
@@ -98,11 +99,14 @@ const TARGET_STATE_LABELS: Readonly<Record<TargetState, string>> = {
   error: "Error",
   notDone: "Not done",
   done: "Done",
+  cancelled: "Cancelled",
+  skipped: "Skipped",
 };
 const TARGET_DOT = 1.9;
 
 /** target.css places and moves the working dots. */
 export function StateMark({ state, label = TARGET_STATE_LABELS[state], className }: { state: TargetState; label?: string; className?: string }) {
+  if (state === "cancelled" || state === "skipped") return <CircleX role="img" aria-label={label} data-mark={state} className={cn("t-mark", className)} />;
   return (
     <svg viewBox="0 0 16 16" fill="currentColor" role="img" aria-label={label} data-mark={state} className={cn("t-mark", className)}>
       {state === "working" && [0, 1, 2].map((dot) => <circle key={dot} className="t-mark-dot" cx={4.3} cy={4.3} r={TARGET_DOT} />)}

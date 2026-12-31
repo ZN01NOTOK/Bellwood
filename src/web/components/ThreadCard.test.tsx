@@ -10,30 +10,28 @@ const ts = Date.UTC(2026, 10, 23, 4, 15, 0);
 describe("desktop Worker row before the live Worker arrives", () => {
   const report = { workerId: 3, workerConversationId: 30, title: "Build", readonly: false, event: "report", status: "done", summary: "ok" } as const;
 
-  it("only marks confirmed completion and never treats a review as completion", () => {
+  it("marks what the message recorded, and a review only by its verification", () => {
     const completed = { ...report, completedStep: true } as const;
     const { rerender } = render(<WorkerRow line={completed} at={ts} />);
     expect(screen.getByRole("img", { name: "Done" })).toBeVisible();
     expect(screen.getByText(formatTime(ts))).toBeVisible();
-    for (const line of [report, { ...completed, reportedVerdict: "PASS" }, { ...completed, reportedCommit: "a".repeat(40) }] as const) {
+    for (const line of [report, { ...completed, reportedVerdict: "PASS" }, { ...report, reportedCommit: "a".repeat(40) }, { ...report, status: "problem" }] as const) {
       rerender(<WorkerRow line={line} at={ts} />);
-      expect(screen.queryByRole("img", { name: "Done" })).toBeNull();
+      expect(screen.getByRole("img")).toHaveAccessibleName("Done");
     }
-    rerender(<WorkerRow line={{ ...completed, reportedVerdict: "FAIL" }} at={ts} />);
-    expect(screen.getByRole("img", { name: "Error" })).toBeVisible();
-    expect(screen.queryByRole("img", { name: "Done" })).toBeNull();
+    for (const line of [{ ...report, reportedVerdict: "PASS" }, { ...completed, reportedVerdict: "FAIL" }, { ...report, status: "gave_up" }] as const) {
+      rerender(<WorkerRow line={line} at={ts} />);
+      expect(screen.getByRole("img")).toHaveAccessibleName("Error");
+    }
   });
 
-  it("distinguishes active review failures from superseded ones and flags a blocked Worker", () => {
+  it("keeps an error for a review that failed, or whose verdict later work replaced", () => {
     const review = { ...report, readonly: true, reportedVerdict: "FAIL" } as const;
     const fact = { sha: "b".repeat(40), checkedAt: ts, reason: null };
     const { rerender } = render(<WorkerRow line={{ ...review, reviewFact: { ...fact, verification: "verified" } }} at={ts} />);
     expect(screen.getByRole("img", { name: "Error" })).toBeVisible();
     rerender(<WorkerRow line={{ ...review, reviewFact: { ...fact, verification: "superseded" } }} at={ts} />);
-    expect(screen.queryByRole("img")).toBeNull();
-    rerender(<WorkerRow line={{ ...report, status: "problem" }} at={ts} />);
-    expect(screen.getByRole("img", { name: "Waiting" })).toBeVisible();
-    expect(screen.getByText("Waiting")).toBeVisible();
+    expect(screen.getByRole("img", { name: "Error" })).toBeVisible();
   });
 });
 

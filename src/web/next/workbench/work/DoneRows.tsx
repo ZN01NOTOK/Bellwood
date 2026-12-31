@@ -2,6 +2,7 @@ import { memo } from "react";
 import type { GroupCandidate, HistoryItem, WorkerMatch } from "../../../../shared/task-groups.ts";
 import type { WorkerEntry } from "../../../selectors.ts";
 import { Row } from "../../../ui/row.tsx";
+import { WorkGroupIcon } from "../../../ui/target-icons.ts";
 import type { WorkAccess } from "../../../work-visit.ts";
 import { clockOf, timeOrDay } from "./times.ts";
 import { activeFact, endedFact, overFact, workerName } from "./work-rows.ts";
@@ -18,7 +19,7 @@ export const DoneRow = memo(function DoneRow({ item, today, markRow, open, onOpe
   const time = today === undefined ? clockOf(item.finishedAt) : timeOrDay(item.finishedAt, today);
   const name = item.kind === "graph" ? item.title : workerName(item.workerId, item.title);
   const { state, end } = item.kind === "worker" ? overFact(item.latestReport, item.failure, item.outcome, time)
-    : { state: item.outcome === "done" ? "done" as const : undefined, end: time };
+    : { state: item.outcome === "done" ? "done" as const : "cancelled" as const, end: time };
   return (
     <li ref={markRow}>
       <Row name={name} state={state} end={end}
@@ -30,7 +31,7 @@ export const DoneRow = memo(function DoneRow({ item, today, markRow, open, onOpe
 export const GroupMatch = memo(function GroupMatch({ group, markRow, open }: Pick<Actions, "markRow" | "open"> & { group: GroupCandidate }) {
   return (
     <li ref={markRow}>
-      <Row name={`${group.name} G${group.id}`} end={group.matchedName ? `Was ${group.matchedName}` : undefined}
+      <Row name={`${group.name} G${group.id}`} icon={WorkGroupIcon} end={group.matchedName ? `Was ${group.matchedName}` : undefined}
         onClick={() => open({ view: "group", groupId: group.id })} />
     </li>
   );

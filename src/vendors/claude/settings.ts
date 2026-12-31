@@ -23,7 +23,11 @@ export const WORKER_ENV: Readonly<Record<string, string>> = { CLAUDE_CODE_DISABL
 
 // Print mode hides the Artifact tool and /design unless this undocumented switch is set (claude 2.1.354).
 // Comments are off because a page comment can start a turn that never passed through Bellwood's input flow.
-const ARTIFACT_ENV: Readonly<Record<string, string>> = { CLAUDE_CODE_ARTIFACT: "1", CLAUDE_CODE_ARTIFACT_COMMENTS: "0" };
+const ARTIFACT_ENV: Readonly<Record<string, string>> = {
+  CLAUDE_CODE_ARTIFACT: "1",
+  CLAUDE_CODE_ARTIFACT_COMMENTS: "0",
+  CLAUDE_CODE_ARTIFACT_COMMENTS_AUTOREACT: "0",
+};
 
 interface SessionReadonlyInput {
   policy: ReadonlyPolicy;

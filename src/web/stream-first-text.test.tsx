@@ -50,7 +50,7 @@ async function openPhone(streamingText?: string) {
 it("holds a whole formula in the first text of a reply until KaTeX comes", async () => {
   expect(isMathReady()).toBe(false);
   const { reply, seen, push, drawn } = await openPhone();
-  await push("Result: $x^2$ holds.");
+  push("Result: $x^2$ holds.");
   expect(reply()!.textContent).toBe("Result:");
   await waitFor(() => expect(katex.arrive).not.toBeNull());
   await act(async () => katex.arrive!());
@@ -60,16 +60,16 @@ it("holds a whole formula in the first text of a reply until KaTeX comes", async
 
 it("holds a formula that the first text of a reply only starts", async () => {
   const { reply, seen, push, drawn } = await openPhone();
-  await push("Result: $x");
+  push("Result: $x");
   expect(reply()!.textContent).toBe("Result:");
-  await push("^2$ holds.");
+  push("^2$ holds.");
   await waitFor(() => expect(drawn()).toEqual(["x^2"]));
   expect(seen.filter((text) => text.includes("$"))).toEqual([]);
 });
 
 it("shows the first text of a reply without a formula at once", async () => {
   const { reply, push } = await openPhone();
-  await push("The plan is $5 per month and **more");
+  push("The plan is $5 per month and **more");
   expect(reply()!.textContent).toBe("The plan is $5 per month and more");
 });
 

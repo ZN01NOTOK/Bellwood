@@ -23,8 +23,9 @@ export interface StreamedBlocks {
 
 /** Paces the text of a running reply and splits it, so finished blocks never render again. The first `shownAtOnce` characters were written before the reader came. */
 export function useStreamedBlocks(text: string, shownAtOnce: number): StreamedBlocks {
-  const [pacer] = useState(() => createStreamPacer({ initialText: text, shownAtOnce, formulasAhead: createFormulaLookout(), onUpdate: (shown) => setVisible(shown) }));
-  const [visible, setVisible] = useState(pacer.currentText);
+  const [updated, setUpdated] = useState<string | null>(null);
+  const [pacer] = useState(() => createStreamPacer({ initialText: text, shownAtOnce, formulasAhead: createFormulaLookout(), onUpdate: setUpdated }));
+  const visible = updated ?? pacer.currentText();
   useLayoutEffect(() => { pacer.setTarget(text); }, [text, pacer]);
   useEffect(() => {
     const media = window.matchMedia?.("(prefers-reduced-motion: reduce)");

@@ -60,8 +60,8 @@ describe("what a Worker is doing now", () => {
     ["failed in the end", { lines: [report(5), ended(6)], endState: "failed" }, { state: "failed", at: 5_000 }],
     ["cancelled in the end", { lines: [report(5), ended(6)], endState: "cancelled" }, { state: "cancelled", at: 6_000 }],
     ["not set up", { lines: [lineOf(6, { event: "worktree_failed", status: null })], endState: "failed" }, { state: "failed", at: 6_000 }],
-    ["reported done on a computer that does not say how it ended", { lines: [report(5), ended(6)] }, { state: "open", at: 6_000 }],
-    ["verified on a computer that does not say how it ended", { lines: [report(5, { reportedVerdict: "PASS", reviewFact: checked, completedStep: true }), ended(6)] }, { state: "open", at: 6_000 }],
+    ["reported done on a computer that does not say how it ended", { lines: [report(5), ended(6)] }, { state: "ended", at: 6_000 }],
+    ["verified on a computer that does not say how it ended", { lines: [report(5, { reportedVerdict: "PASS", reviewFact: checked, completedStep: true }), ended(6)] }, { state: "ended", at: 6_000 }],
     ["replaced FAIL, open", { lines: [report(5, { reportedVerdict: "FAIL", reviewFact: { ...checked, replaced: true } })], turns: [turnOf({ id: 1, outcome: "ok" })] }, { state: "waiting", waitingFor: "pm", at: 20_000 }],
     ["superseded FAIL, open", { lines: [report(5, { reportedVerdict: "FAIL", reviewFact: { ...checked, verification: "superseded" } })] }, { state: "waiting", waitingFor: "pm", at: null }],
   ] satisfies [string, Parameters<typeof workerState>[0], WorkerNow][])("%s", (_name, input, expected) => {
@@ -80,6 +80,10 @@ describe("what a Worker is doing now", () => {
     const over = applyChange(open, changeOf(open.seq + 1, "worker.ended", { pmId: 1, workerId: 3, conversationId: WORKER, endedAt: 9_000, endState: "failed" }));
     expect(workerNowOf(over, WORKER)).toEqual({ state: "failed", at: 5_000 });
     expect(workerNowOf(applyChange(over, changeOf(over.seq + 1, "message.updated", { message: ended(9) })), WORKER).state).toBe("failed");
+    // A clean-up can change the result, and a page that missed the event learns it from the next lookup.
+    const cleaned = { ...makeConvSnapshot([], { workerId: 3, workerEnded: true, conversation: { kind: "worker", id: WORKER, pmId: 1, purgedAt: 10_000 } }), endState: "done" as const };
+    const lookup = reducer(over, { type: "lookupDone", ids: [WORKER], lookup: { conversations: [cleaned], sessions: [] } });
+    expect(workerNowOf(lookup, WORKER).state).toBe("done");
   });
 
   it("waits for the user while a sandbox request is open", () => {
@@ -171,7 +175,7 @@ describe("a sandbox request that an older computer lists by number alone", () =>
     const answered = applyChange(back, changeOf(11, "message.updated", { message: request({ answered: true }) }));
     const over = applyChange(back, changeOf(11, "worker.ended", { pmId: 1, workerId: 3, conversationId: WORKER, endedAt: 12_000 }));
     expect(seen(list(answered))).toMatchObject({ approvals: [], now: working });
-    expect(seen(list(over))).toMatchObject({ approvals: [], now: { state: "open" } });
+    expect(seen(list(over))).toMatchObject({ approvals: [], now: { state: "ended" } });
   });
 });
 

@@ -614,7 +614,7 @@ export interface ChangeDataMap {
   };
   "folders.updated": { projectId: ProjectId; folders: ProjectFolder[] };
   "conversation.created": { conversation: Conversation; workerId?: WorkerId; workerKind?: WorkerKind; workerGroup?: string; taskGroup?: TaskGroup; workerWorkspace?: WorkerWorkspace };
-  "conversation.purged": { conversationId: ConversationId; purgedAt: number };
+  "conversation.purged": { conversationId: ConversationId; purgedAt: number; endState?: import("./task-groups.ts").WorkerEndState };
   "session.created": { session: SessionState };
   "trigger.updated": { trigger: TriggerRecord };
   "trigger.removed": { triggerId: TriggerId };

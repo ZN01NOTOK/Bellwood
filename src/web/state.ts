@@ -544,7 +544,7 @@ function applyNewChange(state: HubState, change: Change): HubState {
       };
     }
     case "conversation.purged":
-      return withoutConversation(next, change.data.conversationId, change.data.purgedAt);
+      return withoutConversation(next, change.data.conversationId, change.data.purgedAt, change.data.endState);
     case "session.created":
       return { ...next, sessions: upsertBy(state.sessions, change.data.session, (a, b) => a.sessionId === b.sessionId) };
     case "router.settings.updated":

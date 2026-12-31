@@ -173,7 +173,7 @@ describe("DeviceHub change stream recovery", () => {
     hub.dispose();
   });
 
-  it.each(["return", "silent"] as const)("refreshes completed history when a side chat ends by %s", async mode => {
+  it.each(["return", "silent end", "clean-up"] as const)("refreshes completed history on the %s of a side chat", async mode => {
     installFakeWebSocket();
     const qc = new QueryClient();
     const key = completedWorkKey(LOCAL_DEVICE, 1);
@@ -188,7 +188,7 @@ describe("DeviceHub change stream recovery", () => {
       }));
       socket.push(returned(11, false));
       expect(qc.getQueryState(key)?.isInvalidated).toBe(false);
-      socket.push(mode === "return" ? returned(12, true) : sessionChange(12, makeSession({ conversationId: 30, status: "ended" })));
+      socket.push(mode === "return" ? returned(12, true) : mode === "clean-up" ? changeOf(12, "conversation.purged", { conversationId: 30, purgedAt: 1 }) : sessionChange(12, makeSession({ conversationId: 30, status: "ended" })));
       expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
     } finally {
       hub.dispose();

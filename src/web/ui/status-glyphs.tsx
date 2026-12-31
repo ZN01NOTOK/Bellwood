@@ -89,7 +89,7 @@ export function BusyIcon({ className, ...props }: React.SVGProps<SVGSVGElement>)
 }
 
 /** The states of the target look. Three dots show work and waiting, and only work moves. */
-export type TargetState = "working" | "needsYou" | "waiting" | "error" | "notDone" | "done" | "cancelled" | "skipped";
+export type TargetState = "working" | "needsYou" | "waiting" | "error" | "notDone" | "ended" | "done" | "cancelled" | "skipped";
 
 const TARGET_STATE_LABELS: Readonly<Record<TargetState, string>> = {
   working: "Working",
@@ -97,6 +97,7 @@ const TARGET_STATE_LABELS: Readonly<Record<TargetState, string>> = {
   waiting: "Waiting",
   error: "Error",
   notDone: "Not done",
+  ended: "Ended, result unavailable",
   done: "Done",
   cancelled: "Cancelled",
   skipped: "Skipped",
@@ -114,7 +115,7 @@ export function StateMark({ state, label = TARGET_STATE_LABELS[state], className
       {state === "working" && [0, 1, 2].map((dot) => <circle key={dot} className="t-mark-dot" cx={4.3} cy={4.3} r={TARGET_DOT} />)}
       {(state === "needsYou" || state === "waiting") && [2.3, 8, 13.7].map((x) => <circle key={x} cx={x} cy={8} r={TARGET_DOT} />)}
       {state === "error" && <><rect x={6.1} y={1.2} width={3.8} height={8.3} rx={TARGET_DOT} /><circle cx={8} cy={13} r={TARGET_DOT} /></>}
-      {state === "notDone" && <circle cx={8} cy={8} r={6.25} fill="none" stroke="currentColor" strokeWidth={1.5} />}
+      {(state === "notDone" || state === "ended") && <circle cx={8} cy={8} r={6.25} fill="none" stroke="currentColor" strokeWidth={1.5} />}
       {symbol && <><circle cx={8} cy={8} r={7} /><path className="t-mark-symbol" d={symbol} fill="none" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" /></>}
     </svg>
   );

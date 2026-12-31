@@ -70,6 +70,7 @@ describe("WorkStatusIcon", () => {
     ["working", "Working"], ["waiting", "Waiting"], ["needsYou", "Needs you"],
     ["done", "Done"], ["notDone", "Not done"], ["error", "Error"],
     ["cancelled", "Cancelled"], ["skipped", "Skipped"],
+    ["ended", "Ended, result unavailable"],
   ] as const)("gives the desktop %s mark its accessible name and moves only working dots", (state, label) => {
     const { getByRole } = render(<StateMark state={state} />);
     const mark = getByRole("img", { name: label });

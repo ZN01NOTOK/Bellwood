@@ -32,7 +32,8 @@ export function headerStateOf({ state, waitingFor }: WorkerNow): TargetState | n
     case "waiting": return waitingFor === "you" ? "needsYou" : "waiting";
     case "failed": return "error";
     case "done":
-    case "cancelled": return state;
+    case "cancelled":
+    case "ended": return state;
     case "open": return "notDone";
     case "unknown": return null;
   }

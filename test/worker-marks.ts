@@ -12,13 +12,13 @@ const { workerNowOf } = await web("worker-now.ts");
 
 type Source = Pick<SqliteLedger, "snapshot" | "taskGroupPage">;
 
-/** The mark on the tab of a page that stays open while the Worker ends. */
-export function endLive(ledger: Pick<SqliteLedger, "snapshot" | "onChange">, workerId: number, end: () => unknown): string {
+/** The mark on the tab of a page that stays open while something happens. */
+export function liveMark(ledger: Pick<SqliteLedger, "snapshot" | "onChange">, workerId: number, act: () => unknown): string {
   const snapshot = ledger.snapshot();
   const id = snapshot.conversations.find((row) => row.workerId === workerId)!.conversation.id;
   let state = reducer(initialState, { type: "loaded", snapshot });
   const stop = ledger.onChange((change) => { state = applyChange(state, change); });
-  end();
+  act();
   stop();
   return headerStateOf(workerNowOf(state, id));
 }

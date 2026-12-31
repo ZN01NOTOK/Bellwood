@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { wrapScriptAsPlatformCli } from "../../../test/fake-cli-shim.ts";
-import { endLive, workerMarks } from "../../../test/worker-marks.ts";
+import { liveMark, workerMarks } from "../../../test/worker-marks.ts";
 import type { DriverEvent } from "../../shared/driver.ts";
 import { createAgyDriver } from "../../vendors/agy/driver.ts";
 import type { FakeAcpTurnScript } from "../../vendors/_common/acp/fixtures/fake-acp-agent.ts";
@@ -676,7 +676,7 @@ describe("审查步骤只查不修", () => {
     if (said) await reportTurn(wReview, report({ summary: "查完了", ...said, ...("verdict" in said ? { sha } : {}) }));
     const end = () => ledger.hubCall(lin.sessionId, "graph.cancel", { graphId: graph.id });
     if (verified) await runVerify();
-    else expect(endLive(ledger, wReview, end)).toBe(mark);
+    else expect(liveMark(ledger, wReview, end)).toBe(mark);
     expect(workerRow(wReview).status).toBe("ended");
     expect(workerMarks(ledger, lin.pmId, wReview, { reload: true })).toEqual({ tab: mark });
   });

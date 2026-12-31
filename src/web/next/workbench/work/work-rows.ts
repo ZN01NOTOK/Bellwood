@@ -71,7 +71,7 @@ const END_MARKS: Readonly<Record<WorkerEndState, TargetState>> = { done: "done",
 /** A Worker that is over, wherever it is listed. The verdict of a review stays in its report. An empty ring means that nothing says how it ended. */
 export function overFact(worker: Partial<Pick<GroupMember, "latestReport" | "failure">> & Parameters<typeof endStateOf>[0], time: string): RowFact {
   const endState = endStateOf(worker);
-  if (endState === undefined) return { state: "notDone", end: time };
+  if (endState === undefined) return { state: "ended", end: time };
   const { latestReport: report, failure } = worker;
   return { state: END_MARKS[endState], end: endState === "done" ? time : endState === "cancelled" ? "Cancelled" : failureOf(report && { ...report, reportedVerdict: null }, failure) };
 }

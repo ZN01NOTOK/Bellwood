@@ -24,6 +24,8 @@ export function workerLineOf(line: WorkerMessageMeta, at: number, now: WorkerNow
     case "done":
     case "cancelled":
       return { state: now.state, end: formatTime(now.at ?? at) };
+    case "ended":
+      return { state: "ended", end: formatTime(at) };
     case "open":
       return { state: "notDone", end: formatTime(at) };
     case "unknown":

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { workerOpsFixture } from "../src/daemon/ledger/test-helpers.ts";
 import { WORKER_RETENTION_MS } from "../src/shared/limits.ts";
 import type { WorkPage } from "../src/shared/task-groups.ts";
-import { endLive, web, workerMarks } from "./worker-marks.ts";
+import { liveMark, web, workerMarks } from "./worker-marks.ts";
 
 const { overFact } = await web("next/workbench/work/work-rows.ts");
 const { historyLines } = await web("next/workbench/work/group-order.ts");
@@ -32,6 +32,12 @@ const failToAnswerUser = ({ id, workerConversationId }: Worker) => {
   f.end(id, { messageIds, ok: false });
 };
 
+const cleanUp = ({ id }: Worker) => {
+  f.db.run("UPDATE agent_sessions SET status='ended',pid=NULL WHERE worker_id=?", id);
+  f.db.run("UPDATE actions SET status='done'");
+  expect(f.ledger.purgeExpiredWorkerConversations(f.now() + WORKER_RETENTION_MS).purged).toEqual([id]);
+};
+
 /** The mark of one Worker in every place of the desktop that lists it. */
 function marksOf({ id }: Worker, reload = false) {
   const page = (query: object) => f.ledger.taskGroupPage(f.pm.pm.id, query) as WorkPage;
@@ -57,13 +63,24 @@ it.each<[string, string, (worker: Worker) => void]>([
 ])("shows the result in Done as one mark everywhere for a Worker that %s: at once, after a reload and after a clean-up", (_name, mark, work) => {
   const worker = start();
   work(worker);
-  expect(endLive(f.ledger, worker.id, () => f.hub("worker.end", { workerId: worker.id }))).toBe(mark);
+  expect(liveMark(f.ledger, worker.id, () => f.hub("worker.end", { workerId: worker.id }))).toBe(mark);
   const listed = { tab: mark, list: mark, done: mark, member: mark };
   const { chat = mark, ...rest } = marksOf(worker) as Record<string, string>;
   expect({ chat, ...rest }).toEqual({ chat: mark, ...listed });
   expect(marksOf(worker, true)).toEqual(listed);
-  f.db.run("UPDATE agent_sessions SET status='ended',pid=NULL WHERE worker_id=?", worker.id);
-  f.db.run("UPDATE actions SET status='done'");
-  expect(f.ledger.purgeExpiredWorkerConversations(f.now() + WORKER_RETENTION_MS).purged).toEqual([worker.id]);
+  expect(liveMark(f.ledger, worker.id, () => cleanUp(worker))).toBe(mark);
   expect(marksOf(worker, true)).toEqual(listed);
+});
+
+it("changes the mark of an open page with the result when an old review is cleaned up", () => {
+  const worker = start();
+  reply(worker, "Halfway", false);
+  // An older ledger wrote no cause for a failed turn, so only the message of that turn tells, and a clean-up removes it.
+  f.db.run(`UPDATE messages SET dedupe_key='worker:'||worker_id||':turn_failed:'||(meta->>'$.turnMessageId'),
+    meta=json_remove(meta,'$.triggerKind','$.answeredPmInput','$.resultTurn','$.trackedResult') WHERE worker_id=? AND meta->>'$.event'='turn_failed'`, worker.id);
+  f.db.run("UPDATE workers SET workspace='worktree',worktree_path='/tmp/none',base_commit='b',review_json=? WHERE id=?", JSON.stringify({ branch: "main", snapshot: null }), worker.id);
+  f.hub("worker.end", { workerId: worker.id });
+  expect(workerMarks(f.ledger, f.pm.pm.id, worker.id)).toMatchObject({ tab: "error" });
+  expect(liveMark(f.ledger, worker.id, () => cleanUp(worker))).toBe("done");
+  expect(workerMarks(f.ledger, f.pm.pm.id, worker.id, { reload: true })).toMatchObject({ tab: "done" });
 });

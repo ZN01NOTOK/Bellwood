@@ -392,6 +392,7 @@ export class DeviceHub {
   private completedWorkPmOf(change: Change): PmId | null {
     if (change.type === "project.updated" && change.data.taskGroupsChanged) return change.data.project.pmId;
     if (change.type === "task_graph.updated" && change.data.graph.status !== "active") return change.data.graph.pmId;
+    if (change.type === "conversation.purged") return workChangePm(this.state, change) || null;
     if (change.type === "worker.ended") {
       const view = this.state.conversations[change.data.conversationId];
       return view?.workerEnded === true || view?.workerLine?.endedAt != null ? null : change.data.pmId;

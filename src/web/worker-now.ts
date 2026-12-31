@@ -12,7 +12,7 @@ import { endStateOf, reportStatus } from "./worker-facts.ts";
 import { reviewSuperseded } from "./worker-status.ts";
 
 export interface WorkerNow {
-  readonly state: "working" | "waiting" | "open" | WorkerEndState | "unknown";
+  readonly state: "working" | "waiting" | "open" | "ended" | WorkerEndState | "unknown";
   /** When that began, or null when nothing on record says so. */
   readonly at: number | null;
   readonly waitingFor?: "you" | "pm";
@@ -33,7 +33,7 @@ const failureIn = ({ line }: WorkerOutcome) => (line.event === "turn_failed" || 
 function endedNow(state: HubState, view: ConversationView, latest: WorkerOutcome | null): WorkerNow {
   const at = workerEndedAtOf(state, view.conversation.id) ?? view.conversation.purgedAt ?? null;
   const endState = endStateOf(view);
-  return endState === "done" || endState === "failed" ? { state: endState, at: latest?.at ?? at } : { state: endState ?? "open", at };
+  return endState === "done" || endState === "failed" ? { state: endState, at: latest?.at ?? at } : { state: endState ?? "ended", at };
 }
 
 export function workerNowOf(state: HubState | undefined, id: ConversationId): WorkerNow {

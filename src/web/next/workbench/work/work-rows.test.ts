@@ -47,7 +47,7 @@ it("shows how the ledger says a Worker ended, and says why only when that was a 
   for (const over of [null, {}, { status: "gave_up" }, { reportedVerdict: "FAIL" }] as const) {
     expect(ended("done", over)).toEqual({ state: "done", end: "14:32" });
     expect(ended("cancelled", over)).toEqual({ state: "cancelled", end: "Cancelled" });
-    expect(ended(undefined, over, { outcome: "done" })).toEqual({ state: "notDone", end: "14:32" });
+    expect(ended(undefined, over, { outcome: "done" })).toEqual({ state: "ended", end: "14:32" });
   }
   expect(ended("failed", { reportedVerdict: "FAIL", reviewFact: fact })).toEqual({ state: "error", end: "Failed" });
   expect(ended("failed", { reportedVerdict: "FAIL", status: "gave_up" })).toEqual({ state: "error", end: "Gave up" });
@@ -68,7 +68,7 @@ it("has a mark for every Worker, whatever its record says", () => {
       for (const activity of [null, "idle", "working", "preparing", "background", "stopping"] as const) marks.add(activeFact(memberOf(1, { latestReport, failure, activity })).state);
     }
   }
-  expect(marks).toEqual(new Set(["done", "error", "cancelled", "waiting", "working", "notDone"]));
+  expect(marks).toEqual(new Set(["done", "error", "cancelled", "waiting", "working", "notDone", "ended"]));
 });
 
 it("writes a time by how far back it is", () => {

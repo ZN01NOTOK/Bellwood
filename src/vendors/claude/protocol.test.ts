@@ -350,6 +350,8 @@ describe("启动参数", () => {
       "--replay-user-messages",
       "--session-id",
       row.vendorSessionId,
+      "--system-prompt-snapshot",
+      "off",
       "--append-system-prompt-file",
       "/l/prompt.md",
       "--settings",

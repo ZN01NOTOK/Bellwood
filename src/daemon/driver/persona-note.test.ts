@@ -109,7 +109,7 @@ describe("claude：性格设定、模式改了不重启", () => {
     expect(t.argvs()).toHaveLength(1);
   });
 
-  it("改模型还是重启（--resume）；--resume 沿用会话最初的系统提示词，同时改的性格设定照样带说明", async () => {
+  it("改模型还是重启（--resume）；同时改的性格设定照样带说明", async () => {
     const { t, f } = harness();
     const s = t.addSession();
     await turn(t, 1, "一", 1);
@@ -126,7 +126,7 @@ describe("claude：性格设定、模式改了不重启", () => {
     expect(blocks[2]).toBe("二");
   });
 
-  it("闲置关闭后 --resume 再起来：系统提示词还是最初的，照样带说明、只带一次", async () => {
+  it("闲置关闭后 --resume 再起来：照样带说明、只带一次", async () => {
     const { t, f } = harness({}, { idleCloseMs: 50 });
     t.addSession();
     await turn(t, 1, "一", 1);
@@ -195,8 +195,8 @@ describe("claude：性格设定、模式改了不重启", () => {
     }
   });
 
-  it("--session-id 撞了改 --resume 重试：第一次没起来不算数，按恢复会话算，之后带说明（不会当成已按最新的拼）", async () => {
-    const { t, f } = harness({}, { idleCloseMs: 50 });
+  it("老 claude 续接不重拼提示词：--session-id 撞了改 --resume 重试，按恢复会话算，之后带说明（不会当成已按最新的拼）", async () => {
+    const { t, f } = harness({ unknownOptions: ["--system-prompt-snapshot"] }, { idleCloseMs: 50 });
     const s = t.addSession();
     await turn(t, 1, "一", 1);
     await t.waitFor("session.exited");
@@ -375,7 +375,7 @@ describe("claude：性格设定、模式改了不重启", () => {
     expect(t.of("driver.error").map((e) => e.code)).toContain("internal_error");
   });
 
-  it("收到 context.compacted 后退回启动态，下一条消息自动经 personaUpdateNote 补发最新记忆（含 PM 自己改过的记忆与 --resume 后压缩）", async () => {
+  it("收到 context.compacted 后退回启动态，下一条消息自动经 personaUpdateNote 补发最新记忆（含 PM 自己改过的记忆）；--resume 已按最新的拼，压缩后不用再补", async () => {
     const boundary = (uuid: string) => ({
       type: "system",
       subtype: "compact_boundary",
@@ -418,14 +418,12 @@ describe("claude：性格设定、模式改了不重启", () => {
     await turn(t, 5, "五", 5);
     expect(t.stdinBlocks()[4]).toEqual(["五"]);
 
-    // 闲置退出后 --resume 拉起，再触发一次 context.compacted → 依然能退回启动态并补发最新记忆
+    // 闲置退出后 --resume 按最新记忆重拼了系统提示词，再压缩也还在里面
     await t.waitFor("session.exited");
     await turn(t, 6, "/compact", 6);
     expect(t.of("context.compacted")).toHaveLength(2);
     await turn(t, 7, "七", 7);
-    expect(t.stdinBlocks()[6]![0]).toContain(FULL);
-    expect(t.stdinBlocks()[6]![0]).toContain("PM 自己记下的长期规矩");
-    expect(t.stdinBlocks()[6]![1]).toBe("七");
+    expect(t.stdinBlocks()[6]).toEqual(["七"]);
   });
 
   it("ACP 恢复会话重注提示词时记住 personaLaunched，压缩后退回该版本而非 0；未重注的恢复会话退回 0", () => {

@@ -11,6 +11,7 @@ import { fingerprintPromptOf, projectContext, TEST_MEMORY_DIR, workerContext } f
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
 // Updating any pinned hash restarts live sessions and triggers a one-time full cache write per session.
+// Memory edits stay out of the hash so they never force that restart; a claude session still pays the write at its next resume, which rebuilds the prompt.
 const PINNED_PM_FINGERPRINT_PROMPT_SHA = "5e3368bb9a336ed337b01d3e47aee388f971ddf695f6a09b1efc36ad043d13fa";
 const PINNED_WORKER_FINGERPRINT_PROMPT_SHA = "d863271e59824f4e6bd4430697e59649fefcb3773040503501245ea323b026ce";
 

@@ -57,7 +57,7 @@ const OPENCODE_VALUE_FLAGS = new Set(["--model", "-m", "--agent", "--format"]);
 const KIMI_VALUE_FLAGS = new Set(["--model", "-m", "--config", "--work-dir"]);
 const DEEPSEEK_VALUE_FLAGS = new Set(["--profile", "--patch", "--config"]);
 const PI_VALUE_FLAGS = new Set(["--mode", "--session", "--session-id", "--model", "--thinking", "--append-system-prompt", "--skill", "--exclude-tools", "--fork"]);
-const CLAUDE_VALUE_FLAGS = new Set(["--input-format", "--output-format", "--session-id", "--resume", "--model", "--effort", "--append-system-prompt-file", "--settings", "--plugin-dir", "--permission-prompt-tool", "--add-dir"]);
+const CLAUDE_VALUE_FLAGS = new Set(["--input-format", "--output-format", "--session-id", "--resume", "--model", "--effort", "--system-prompt-snapshot", "--append-system-prompt-file", "--settings", "--plugin-dir", "--permission-prompt-tool", "--add-dir"]);
 
 export function isWorkerEnv(env: NodeJS.ProcessEnv): boolean {
   return env[WORKER_MARK] === "1";

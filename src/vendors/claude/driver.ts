@@ -8,6 +8,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
+  CLAUDE_REJECTED_FLAG_RETRY_MS,
   DriverError,
   EMPTY_TOKEN_USAGE,
   type AgentSessionPatch,
@@ -89,6 +90,8 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
   readonly #claudePath: string | (() => string);
   readonly #readonlySpawn?: (base: SpawnCommand, input: ReadonlySandboxInput) => ScopedSpawn;
   readonly #platform: NodeJS.Platform;
+  // Expires so an upgraded CLI gets the flag again.
+  #snapshotFlagRejected: { path: string; until: number } | null = null;
 
   constructor(options: ClaudeDriverOptions) {
     super("claude", { ...options, composer: options.composer ?? claudeComposerBase });
@@ -99,6 +102,11 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
 
   #resolveClaudePath(): string {
     return typeof this.#claudePath === "function" ? this.#claudePath() : this.#claudePath;
+  }
+
+  #rebuildsPrompt(claudePath: string): boolean {
+    const rejected = this.#snapshotFlagRejected;
+    return rejected === null || rejected.path !== claudePath || Date.now() >= rejected.until;
   }
 
   protected createSessionState(id: SessionId): SessionState {
@@ -312,9 +320,10 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
       let proc = existing;
       try {
         let resume = proc?.resume ?? this.resumeFor(st);
-        for (let attempt = 0; ; attempt++) {
+        for (let switchedId = false; ; ) {
           if (!proc) {
-            const resolved = files ?? (await this.resolveLaunchFiles(st, null)).files;
+            // Files prepared for the replaced process reuse its memory listing, but the rebuilt prompt must list the current files.
+            const resolved = files && !files.memoryListing ? files : (await this.resolveLaunchFiles(st, null)).files;
             if (this.consumeStoppedBatch(st, batch)) return;
             proc = await this.#spawn(st, resume, resolved);
           }
@@ -343,11 +352,13 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
             throw DriverError.closedBefore("system/init", outcome.reason);
           }
           proc = null;
-          if (outcome.conflict && attempt === 0 && !outcome.timedOut) {
+          if (outcome.conflict === "snapshot_flag") continue;
+          if (outcome.conflict && !switchedId && !outcome.timedOut) {
             resume = outcome.conflict === "session_in_use";
+            switchedId = true;
             continue;
           }
-          throw startupError(outcome, this.opts.startTimeoutMs, attempt > 0);
+          throw startupError(outcome, this.opts.startTimeoutMs, switchedId);
         }
       } catch (error) {
         this.dropBatch(st, batch);
@@ -360,7 +371,9 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
   async #spawn(st: SessionState, resume: boolean, prepared: LaunchFiles | null): Promise<Proc> {
     const { row, files } = await this.resolveLaunchFiles(st, prepared);
     if (files.skillsDir) ensureClaudeSkillPlugin(files.skillsDir);
-    const claudeArgs = buildClaudeArgs(row, files, resume);
+    const claudePath = this.#resolveClaudePath();
+    const rebuildsPrompt = this.#rebuildsPrompt(claudePath);
+    const claudeArgs = buildClaudeArgs(row, files, resume, rebuildsPrompt);
     let launch: ScopedSpawn;
     let childEnv: Record<string, string> = { ...files.env };
 
@@ -394,17 +407,15 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
       const wrap =
         this.#readonlySpawn ??
         ((base, input) => wrapInReadonlyOsSandbox(base, input, this.#platform, { allowWin32FusaFallback: true }));
-      const exePath = this.#resolveClaudePath();
-      launch = wrap({ command: exePath, args: claudeArgs }, roInput);
+      launch = wrap({ command: claudePath, args: claudeArgs }, roInput);
       if (!launch.osSandboxed) {
         throw readonlySandboxUnavailableError("claude", this.#platform, { fusaFallback: true });
       }
       childEnv = { ...childEnv, TMPDIR: privateTmp, TEMP: privateTmp, TMP: privateTmp };
     } else {
-      const exePath = this.#resolveClaudePath();
       launch = spawnInWriteScope(
         "claude",
-        { command: exePath, args: claudeArgs },
+        { command: claudePath, args: claudeArgs },
         files.writeScope ?? null,
         this.opts.log,
         `session ${st.id}`,
@@ -415,7 +426,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
     this.assertNotEnded(st);
     const child = await this.spawnDetachedChild(
       row,
-      this.#resolveClaudePath(),
+      claudePath,
       launch.command,
       launch.args,
       row.cwd,
@@ -424,6 +435,8 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
     const { baseProc, resolveExited } = this.createBaseProc<ClaudeStartupOutcome>(child, resume, row, files);
     const proc: Proc = {
       ...baseProc,
+      claudePath,
+      rebuildsPrompt,
       readonlyGate: files.readonly
         ? new ClaudeReadonlyGate(files.readonly, (line) => child.stdin.write(line + "\n"))
         : null,
@@ -612,7 +625,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
     proc.capabilities = parseCapabilities(obj);
     if (!this.completeHandshake(st, proc)) return;
     this.markHealthy(st.id);
-    this.setPersonaSeen(st, personaSeenAtStart(st, this.row(st), proc.personaLaunched, !proc.resume));
+    this.setPersonaSeen(st, personaSeenAtStart(st, this.row(st), proc.personaLaunched, !proc.resume || proc.rebuildsPrompt));
     if (proc.capabilities.has("msg_lifecycle_v1") && !midTurnCapable(proc)) {
       this.logSession(st.id, "claude 不支持停止时取消排着的消息（没有 interrupt_cancel_queued_v1），忙时照旧排队");
     }
@@ -709,8 +722,13 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
       const at = this.beginProcessClose(st, proc);
       if (!proc.initSeen) {
         if (proc.closing === null) {
-          const conflict = detectArgsConflict(proc.stderr);
-          if (conflict && st.inFlight.length === 0) st.resumeHint = conflict === "session_in_use";
+          const detected = detectArgsConflict(proc.stderr);
+          // A launch that already omitted the flag has nothing left to drop, so it is an ordinary startup failure.
+          const conflict = detected === "snapshot_flag" && !proc.rebuildsPrompt ? null : detected;
+          if (conflict === "snapshot_flag") {
+            this.#snapshotFlagRejected = { path: proc.claudePath, until: Date.now() + CLAUDE_REJECTED_FLAG_RETRY_MS };
+            this.logSession(st.id, "claude 不认识 --system-prompt-snapshot，去掉后重新启动");
+          } else if (conflict && st.inFlight.length === 0) st.resumeHint = conflict === "session_in_use";
           this.forgetWritten(st, st.inFlight);
           proc.resolveReady({
             kind: "failed",
@@ -720,6 +738,8 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
             conflict,
             timedOut: proc.startTimedOut,
           });
+          // The next launch omits the flag, so nobody should see this attempt as a failed session.
+          if (conflict === "snapshot_flag") return;
           this.emit(st, {
             type: "session.exited",
             reason: "startup_failed",

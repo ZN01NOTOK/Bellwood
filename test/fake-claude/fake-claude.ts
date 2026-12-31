@@ -129,6 +129,8 @@ export interface FakeScript {
   cancelQueuedOnSigint?: boolean;
   /** 不管会话在不在，--session-id 一律报 “already in use”，--resume 一律报 “No conversation found”。 */
   rejectSessionArgs?: boolean;
+  /** 不认识的参数（老版本 claude）：命令行里带了其中一个就照真 claude 报 “error: unknown option '…'”，退出码 1。 */
+  unknownOptions?: string[];
   /** 一起来就起一个子进程（同 spawnChild 步骤；配合 noInit 测启动超时按进程组强制结束）。 */
   spawnChildOnStart?: number | ChildSpec;
   /** 按会话另选剧本，只在顶层剧本里认（见 FakeSessionScript）。 */
@@ -187,6 +189,8 @@ export type FakeLogEntry =
   | { kind: "env"; pid: number; env: Record<string, string> }
   /** 用的是哪份剧本：顶层是 null，否则是 sessions 里的下标。role 是认出来的角色。 */
   | { kind: "script"; pid: number; role: FakeRole; session: number | null }
+  /** 这个进程第一次请求时模型拿到的追加系统提示词（可能是会话里记着的旧的，见 modelPrompt）。 */
+  | { kind: "model_prompt"; pid: number; text: string }
   | { kind: "bash"; pid: number; command: string; exitCode: number; output: string }
   /** FAKE_CLAUDE_PROBE：启动时试着写这个文件，记下写没写成（测 Worker 的可写范围，见 daemon/driver/write-scope.ts）。 */
   | { kind: "probe"; pid: number; ok: boolean; code?: string };
@@ -382,6 +386,27 @@ const newSessionId = argValue("--session-id");
 const resumeId = argValue("--resume");
 const sessionId = newSessionId ?? resumeId ?? randomUUID();
 
+const unknownOption = script.unknownOptions?.find((option) => argv.includes(option));
+if (unknownOption !== undefined) {
+  process.stderr.write(`error: unknown option '${unknownOption}'\n`);
+  exit(1);
+}
+
+/**
+ * 模型实际拿到的追加系统提示词，照官方文档“System prompt flags in resumed conversations”：
+ * 默认第一次请求时记进会话，之后（含 --resume、--fork-session）一直用记着的那份；--system-prompt-snapshot off 每次按这次启动给的拼。
+ */
+const launchedPrompt = systemPromptText();
+function modelPrompt(): string {
+  const base = sessionFile(resumeId ?? sessionId);
+  if (argValue("--system-prompt-snapshot") === "off" || base === undefined) return launchedPrompt;
+  const recorded = `${base}.prompt`;
+  if (existsSync(recorded)) return readFileSync(recorded, "utf8");
+  writeFileSync(recorded, launchedPrompt);
+  return launchedPrompt;
+}
+let modelPromptLogged = false;
+
 if (newSessionId !== undefined && (script.rejectSessionArgs || sessionExists(newSessionId))) {
   process.stderr.write(`Error: Session ID ${newSessionId} is already in use.\n`);
   exit(1);
@@ -542,6 +567,10 @@ async function runTurn(content: UserContent[] | null, preselectedTurn?: FakeTurn
   const startedAt = (currentTurnStartedAt = Date.now());
   const turn = selectTurn(content, preselectedTurn);
   if (newSessionId !== undefined) createSession(newSessionId);
+  if (!modelPromptLogged) {
+    modelPromptLogged = true;
+    log({ kind: "model_prompt", pid: myPid, text: modelPrompt() });
+  }
   if (content === null) {
     emit({ type: "system", subtype: "task_notification", status: "completed", session_id: sessionId, uuid: randomUUID() });
   }

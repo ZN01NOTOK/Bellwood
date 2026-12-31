@@ -156,9 +156,9 @@ export function remarkMath(this: unknown): void {
   const isInOpenCode = (at: number) => tick >= 0 && tick < at && !/\n[ \t>]*\r?\n/.test(source.slice(tick, at));
   const inline = construct("mathInline", (at) => {
     const span = mathInlineAt(source, at);
-    // A digit or a letter after a closing dollar sign can still turn the formula into text.
-    const isUndecided = span === "open" || (span?.end === source.length && source.endsWith("$"));
-    if (isUndecided && wait < 0 && !isInOpenCode(at)) wait = at;
+    // A digit or a letter after a closing dollar sign, also behind a dot, can still turn the formula into text.
+    const isUndecided = span === "open" ? !isInOpenCode(at) : (span !== null && source[span.end - 1] === "$" && /^\.?$/.test(source.slice(span.end)));
+    if (isUndecided && wait < 0) wait = at;
     return span === "open" ? null : span;
   });
   // The parser comes here only for a backtick that starts no code, or none so far.

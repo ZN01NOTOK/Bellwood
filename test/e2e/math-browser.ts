@@ -30,7 +30,7 @@ const QUESTION = "`$x$` 用哪个，$L_1$ 还是 \\(L_2\\)？";
 const ANSWERS = ["$L_1$ 范数", "\\(L_2\\) 范数", "预算 $5"];
 const PRICE = "Budget $5 per user";
 const AFTER_QUOTE = "引用后的文字照常显示";
-const LIVE = `> \`\`\`sh\n> $$\n> \`\`\`\n\n${AFTER_QUOTE}。${PRICE}/month 起。\n\n- 步骤\n\n  \`\`\`sh\n  make\n    \`\`\`\n\n$$\nx = \\frac{1}{2}\n+ y\n$$\n\n所以 $z^2$ 成立，根是 $x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$，后面还有一句话。`;
+const LIVE = `$z_0$ 起步，Use $HOME$PATH then。\n\n> \`\`\`sh\n> $$\n> \`\`\`\n\n${AFTER_QUOTE}。${PRICE}/month 起。\n\n- 步骤\n\n  \`\`\`sh\n  make\n    \`\`\`\n\n$$\nx = \\frac{1}{2}\n+ y\n$$\n\n所以 $z^2$ 成立，根是 $x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$，后面还有一句话。`;
 
 interface PageGlobals {
   document: { documentElement: { scrollWidth: number; clientWidth: number } };
@@ -156,6 +156,7 @@ const watch = (selector: string) => String.raw`(() => {
       const texts = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       while (texts.nextNode()) if (SOURCE.test(texts.currentNode.data) && isSeen(texts.currentNode)) __bad.push(root.textContent);
     }
+    for (const el of document.querySelectorAll("[data-math]")) if (/[A-Z]/.test(el.ariaLabel)) __bad.push("drew " + el.ariaLabel);
     if (hadPrice && !hasPrice && hasParagraph) __bad.push("the price went away");
     hadPrice ||= hasPrice;
     requestAnimationFrame(look);
@@ -231,8 +232,8 @@ void describe("formulas", () => {
     await page.waitForTimeout(500);
     await keep(page, `${isPhone ? "phone" : "desktop"}-streaming`);
     await page.locator(".nc-playing").waitFor({ state: "detached", timeout: 20_000 });
-    await page.locator(`${prose} [data-math]`).nth(2).waitFor();
-    assert.equal(await page.locator(`${prose} [data-math]`).count(), 3);
+    await page.locator(`${prose} [data-math]`).nth(3).waitFor();
+    assert.equal(await page.locator(`${prose} [data-math]`).count(), 4);
     const bad = await page.evaluate(() => (globalThis as unknown as PageGlobals).__bad);
     assert.deepEqual([...new Set(bad)], []);
     await keep(page, `${isPhone ? "phone" : "desktop"}-streamed`);

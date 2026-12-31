@@ -9,6 +9,8 @@ export interface RevealStepInput {
 
 export interface StreamPacerOptions {
   readonly initialText?: string;
+  /** How much of the initial text shows at once, whatever it holds. The rest of it stops at a formula that cannot be drawn yet. All of it by default. */
+  readonly shownAtOnce?: number;
   readonly reducedMotion?: () => boolean;
   readonly isHidden?: () => boolean;
   readonly requestFrame?: (cb: (nowMs: number) => void) => number;
@@ -54,7 +56,7 @@ export function createStreamPacer(options: StreamPacerOptions): StreamPacer {
   const hidden = options.isHidden ?? (() => document.hidden);
   let frame: number | undefined;
   let target = options.initialText ?? "";
-  let visible = target;
+  let visible = target.slice(0, options.shownAtOnce);
   let lastFrame = now();
   let lastArrival = lastFrame;
   let rate = STREAM_PACER_MIN_CHARS_PER_MS;
@@ -71,14 +73,23 @@ export function createStreamPacer(options: StreamPacerOptions): StreamPacer {
     options.onUpdate(text);
   }
   function flush() { stop(); show(target); }
+  const isTired = (time: number) => heldSince !== undefined && time - heldSince >= STREAM_FORMULA_WAIT_MS;
   /** Formulas appear as a whole. One that has not ended yet stops the text for a moment. */
   function aroundFormulas(end: number, time: number): number {
     const ahead = options.formulasAhead?.(target, visible.length);
     if (!ahead) return end;
-    const next = ahead.formulas.find((formula) => formula.start < end && end < formula.end)?.end ?? end;
-    if (next <= ahead.wait || visible.length > ahead.wait) return next;
+    let next = ahead.formulas.find((formula) => formula.start < end && end < formula.end)?.end ?? end;
+    if (next > ahead.wait && visible.length <= ahead.wait) {
+      heldSince ??= time;
+      // Nothing waits behind a formula that ends the text, so it stays away until the next characters settle it.
+      if (!isTired(time) || ahead.sureEnd(target.length) < target.length) next = ahead.wait;
+    }
+    // A cut must not turn plain text into a formula.
+    while (next < target.length && ahead.sureEnd(next) < next) next = advanceGraphemes(target, next, 1);
+    const sure = ahead.sureEnd(next);
+    if (sure === next) return next;
     heldSince ??= time;
-    return time - heldSince < STREAM_FORMULA_WAIT_MS ? ahead.wait : next;
+    return Math.max(visible.length, sure);
   }
   function tick(time: number) {
     frame = undefined;
@@ -86,8 +97,9 @@ export function createStreamPacer(options: StreamPacerOptions): StreamPacer {
     const n = reduced() ? target.length : computeRevealStep({ backlogChars: target.length - visible.length, dtMs: time - lastFrame, ewmaCharsPerMs: rate, draining: draining || time - lastArrival >= STREAM_PACER_DRAIN_MS });
     lastFrame = time;
     show(target.slice(0, aroundFormulas(advanceGraphemes(target, visible.length, n), time)));
-    if (visible !== target) frame = request(tick);
+    if (visible !== target && !isTired(time)) frame = request(tick);
   }
+  visible = target.slice(0, aroundFormulas(target.length, lastFrame));
   return {
     setTarget(text, finish = false) {
       const time = now();

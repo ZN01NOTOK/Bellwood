@@ -21,10 +21,10 @@ export interface StreamedBlocks {
   readonly growing: number;
 }
 
-/** Paces the text of a running reply and splits it, so finished blocks never render again. */
-export function useStreamedBlocks(text: string): StreamedBlocks {
-  const [visible, setVisible] = useState(text);
-  const [pacer] = useState(() => createStreamPacer({ initialText: text, formulasAhead: createFormulaLookout(), onUpdate: setVisible }));
+/** Paces the text of a running reply and splits it, so finished blocks never render again. The first `shownAtOnce` characters were written before the reader came. */
+export function useStreamedBlocks(text: string, shownAtOnce: number): StreamedBlocks {
+  const [pacer] = useState(() => createStreamPacer({ initialText: text, shownAtOnce, formulasAhead: createFormulaLookout(), onUpdate: (shown) => setVisible(shown) }));
+  const [visible, setVisible] = useState(pacer.currentText);
   useLayoutEffect(() => { pacer.setTarget(text); }, [text, pacer]);
   useEffect(() => {
     const media = window.matchMedia?.("(prefers-reduced-motion: reduce)");
@@ -38,7 +38,7 @@ export function useStreamedBlocks(text: string): StreamedBlocks {
     };
   }, [pacer]);
   const source = displayText(visible);
-  const initialLength = useRef(source.length).current;
+  const [initialLength] = useState(() => displayText(text).length);
   const completed = useRef({ prefix: "", blocks: [] as readonly string[] });
   const prior = source.startsWith(completed.current.prefix) ? completed.current : { prefix: "", blocks: [] };
   const references = /^ {0,3}\[[^\]\n]+\]:/m.test(source);

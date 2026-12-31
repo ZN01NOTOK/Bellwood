@@ -1,7 +1,7 @@
 import { readMarkdown } from "../../shared/read-markdown.ts";
 import { isChartLanguage } from "../charts/registry.ts";
 import { REPLY_PLAY } from "../limits.ts";
-import { heldFrom, maskFormulas, splitMarkdownBlocks } from "../streaming-markdown.ts";
+import { heldFrom, maskFormulas, splitMarkdownBlocks, sureLength } from "../streaming-markdown.ts";
 
 /** The first mark in a paragraph that still waits for its other half, or -1. */
 function openMark(text: string): number {
@@ -29,17 +29,18 @@ function openMark(text: string): number {
  * Words, marks, links, lines of code and small tables wait until they are whole.
  */
 export function settledLength(text: string): number {
-  const { formulas: all, fences, open: openFormula, wait } = readMarkdown(text);
+  const read = readMarkdown(text);
+  return sureLength(text.slice(0, settledEnd(text, read)), read.formulas.filter(({ end }) => end <= read.wait));
+}
+
+function settledEnd(text: string, { formulas: all, fences, open: openFormula, wait }: ReturnType<typeof readMarkdown>): number {
   let lineStart = text.lastIndexOf("\n") + 1;
   const fence = fences.at(-1);
   if (fence?.end === Infinity) {
     const lines = text.slice(fence.start).split("\n").length - 1;
     return isChartLanguage(fence.language) || lines < 2 ? fence.start : lineStart;
   }
-  const last = all.at(-1);
-  // Words after its closing mark would put a standalone formula into their sentence.
-  const isLastOpen = last?.place === "block" && last.end === text.length;
-  const held = heldFrom(text, isLastOpen ? text.lastIndexOf("\n", last.start - 1) + 1 : openFormula);
+  const held = heldFrom(text, openFormula);
   if (held < text.length) return held;
   text = text.slice(0, wait);
   lineStart = text.lastIndexOf("\n") + 1;

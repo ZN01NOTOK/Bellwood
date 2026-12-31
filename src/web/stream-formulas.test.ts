@@ -4,6 +4,7 @@ import { STREAM_FORMULA_WAIT_MS } from "./limits.ts";
 import { createSettledLength } from "./reply-play/settled.ts";
 import { createFormulaLookout } from "./stream-formulas.ts";
 import { createStreamPacer } from "./stream-pacer.ts";
+import { splitMarkdownBlocks, stabilizeStreamingTail } from "./streaming-markdown.ts";
 
 const math = vi.hoisted(() => ({ isReady: true, loads: 0 }));
 vi.mock("./ui/formula.tsx", () => ({ isMathReady: () => math.isReady, loadMath: () => { math.loads++; } }));
@@ -127,6 +128,49 @@ describe("a formula in a reply that is being written", () => {
     math.loads = 0;
     phoneFrames("没有公式的一段。", 150);
     expect(math.loads).toBe(0);
+  });
+});
+
+const drawnIn = (text: string) => formulasIn(text).map(({ raw, place }) => `${place} ${raw}`);
+const onPhone = (text: string) => {
+  const { frozen, tail } = splitMarkdownBlocks(text);
+  return frozen.join("") + stabilizeStreamingTail(tail);
+};
+
+describe("text that is cut while it is being written", () => {
+  it.each([
+    "Use $HOME$PATH", "Use $HOME$PATH to go on.", "Run `a` with $A$B$C now", "export X=$HOME$PATH:$A/bin:$B/$C done", "Set $USER:$HOME$PATH, then $PATH=$HOME$X.",
+    "$HOME$PATH\n$A$B\n\n- $C$D end", "运行 $dir$name.sh 和 $a$.local 再继续", "It is $5$6 or $7$8 there.", "在 $$x$$ 后面还有话", "- $$x$$ and more words", "- \\[b\\]and more words", "甲 $$x$$$ 乙", "取 $n$th 项，$x$. 然后 $y$.",
+    "`echo $A$ $B` 和 $x^2$ 后文", "运行 ` $HOME$PATH 再说", "\\[b\\]$HOME$PATH 后文 完", "[a](/x/$b$/c) 和 **$A$B** 完",
+  ])("never draws a formula in %j that the whole text does not have", (text) => {
+    const final = drawnIn(text);
+    const settled = createSettledLength();
+    let shown = 0;
+    for (let i = 1; i <= text.length; i++) {
+      shown = Math.max(shown, settled(text.slice(0, i)));
+      const drawn = drawnIn(text.slice(0, shown));
+      expect(drawn, text.slice(0, shown)).toEqual(final.slice(0, drawn.length));
+    }
+    for (const [charsPerS, lump] of [[20, 1], [60, 3], [150, 4], [1, 1_000]] as const) for (const isReduced of [false, true]) {
+      for (const { text: part } of phoneFrames(`${text}\n`, charsPerS, { lump, isReduced })) {
+        const drawn = drawnIn(onPhone(part));
+        expect(drawn, part).toEqual(final.slice(0, drawn.length));
+      }
+    }
+  });
+
+  it("asks for no more frames once only the next characters can tell what a sign closes", () => {
+    let frames = 0;
+    let time = 0;
+    let next: ((at: number) => void) | undefined;
+    const pacer = createStreamPacer({ now: () => time, isHidden: () => false, reducedMotion: () => false, formulasAhead: createFormulaLookout(), requestFrame: (fn) => { next = fn; return ++frames; }, cancelFrame: () => { next = undefined; }, onUpdate: () => {} });
+    const run = () => { for (let i = 0; i < 100 && next; i++) { const fn = next; next = undefined; fn(time += FRAME_MS); } };
+    pacer.setTarget("Use $HOME$");
+    run();
+    expect([pacer.currentText(), next]).toEqual(["Use ", undefined]);
+    pacer.setTarget("Use $HOME$PATH now");
+    run();
+    expect(pacer.currentText()).toBe("Use $HOME$PATH now");
   });
 });
 

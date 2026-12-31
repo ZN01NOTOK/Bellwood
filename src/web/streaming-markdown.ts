@@ -1,4 +1,4 @@
-import { readMarkdown } from "../shared/read-markdown.ts";
+import { formulasIn, readMarkdown } from "../shared/read-markdown.ts";
 import type { Formula } from "../shared/read-markdown.ts";
 
 export interface MarkdownBlockSplit {
@@ -51,6 +51,18 @@ export function maskFormulas(text: string, formulas: readonly Formula[]): string
 /** Where a standalone formula starts that is still being written, or the end. An empty line shows it as it was written, so one that never ends holds back no more than its paragraph. */
 export function heldFrom(text: string, open: number): number {
   return open < 0 || /\n[ \t>]*\r?\n/.test(text.slice(open)) ? text.length : open;
+}
+
+/**
+ * How much of a part of a text can show without a formula that the text does not have. The page reads only the part, and what follows a closing mark decides what it closes: `$A$` is a formula, `$A$B` is not.
+ */
+export function sureLength(part: string, formulas: readonly Formula[]): number {
+  while (/(?:\$\.?|\\\])[ \t]*$/.test(part)) {
+    const stray = formulasIn(part).find((a) => !formulas.some((b) => a.start === b.start && a.end === b.end && a.place === b.place));
+    if (!stray) break;
+    part = part.slice(0, stray.start);
+  }
+  return part.length;
 }
 
 export function stabilizeStreamingTail(tail: string): string {

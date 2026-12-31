@@ -4,7 +4,7 @@ import type { WorkerEntry } from "../../../selectors.ts";
 import { liveOf, memberOf, reportOf } from "../../../test-work-window.ts";
 import { activeLines, homeLines } from "./group-order.ts";
 import { dayAndTime, timeOrDay } from "./times.ts";
-import { activeFact, endedFact, eventFact } from "./work-rows.ts";
+import { activeFact, endedFact, eventFact, overFact } from "./work-rows.ts";
 
 const GROUP = { id: 12, name: "Payment fixes" };
 const NOW = new Date(2026, 10, 24, 15).getTime();
@@ -49,15 +49,12 @@ it("shows how the ledger says a Worker ended, and says why only when that was a 
     expect(ended("cancelled", over)).toEqual({ state: "cancelled", end: "Cancelled" });
     expect(ended(undefined, over, { outcome: "done" })).toEqual({ state: "notDone", end: "14:32" });
   }
-  const failed = (over: Partial<GroupReport>) => ended("failed", over).end;
-  expect(ended("failed")).toEqual({ state: "error", end: "Failed" });
-  expect(failed({ reportedVerdict: "PASS" })).toBe("Review not verified");
-  expect(failed({ reportedVerdict: "PASS", reviewFact: { ...fact, verification: "pending" } })).toBe("Verification pending");
-  expect(failed({ reportedVerdict: "FAIL", reviewFact: { ...fact, replaced: true } })).toBe("Review superseded");
-  expect(failed({ reportedVerdict: "FAIL", reviewFact: fact })).toBe("Review failed");
-  expect(failed({ status: "gave_up" })).toBe("Gave up");
+  expect(ended("failed", { reportedVerdict: "FAIL", reviewFact: fact })).toEqual({ state: "error", end: "Failed" });
+  expect(ended("failed", { reportedVerdict: "FAIL", status: "gave_up" })).toEqual({ state: "error", end: "Gave up" });
   expect(ended("failed", {}, { failure: "turn_failed" })).toEqual({ state: "error", end: "Turn failed" });
   expect(ended("done", {}, { endedAt: at(23, 9, 5) })).toEqual({ state: "done", end: "Yesterday" });
+  // An older computer says nothing of the end, but a side chat has no assignment to hand back.
+  expect(overFact({ workerKind: "side_chat" }, "14:32")).toEqual({ state: "done", end: "14:32" });
 });
 
 it("has a mark for every Worker, whatever its record says", () => {

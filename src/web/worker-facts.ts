@@ -1,6 +1,7 @@
 import { plainReportOf, PLAIN_REPORT_LABELS_EN } from "../shared/worker.ts";
-import type { GroupMember, GroupReport, WorkerFailure } from "../shared/task-groups.ts";
+import type { GroupMember, GroupReport, WorkerEndState, WorkerFailure } from "../shared/task-groups.ts";
 import type { WorkerEntry } from "./selectors.ts";
+import type { ConversationView } from "./state.ts";
 import { reviewLabel, reviewSuperseded } from "./worker-status.ts";
 import { WORK_STATUS_META, workerWorkStatusOf, type WorkStatus } from "./work-status.ts";
 
@@ -20,6 +21,10 @@ export function reportStatus(report?: Pick<GroupReport, "status" | "reportedVerd
   if (failure || report?.reportedVerdict === "FAIL" || report?.status === "gave_up") return "failed";
   return report?.status === "problem" ? "flagged" : null;
 }
+
+/** How a Worker ended. The computer it is on may run a version that does not say so, and then only a side chat, which has no assignment, is certain. */
+export const endStateOf = ({ workerKind, endState }: Pick<ConversationView, "workerKind" | "endState">): WorkerEndState | undefined =>
+  workerKind === "side_chat" ? "done" : endState;
 
 type WorkerFact = { label: string; status: WorkStatus | null; activityUnknown?: boolean };
 

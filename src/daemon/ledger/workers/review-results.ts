@@ -8,7 +8,6 @@ import type { Pending } from "../context.ts";
 import { currentReviewFact, reviewMovedOn, reviewReplaced } from "../review-currency.ts";
 import { toMessage, type MessageDbRow, type WorkerDbRow } from "../rows.ts";
 import { currentGroup } from "../task-groups.ts";
-import { renewEndState } from "../worker-result.ts";
 import { mainFolderOf, workerSession } from "./ctx.ts";
 import { insertLine } from "./lines.ts";
 import { reviewRequestOf, reviewStart } from "./review-start.ts";
@@ -152,8 +151,5 @@ export function settleReviewIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, p
   const result: ReviewEvidence = { ...evidence, ...fact, check, groupAtVerification: currentGroup(w.db, worker.id)?.id ?? null };
   const changed = w.db.run(`UPDATE worker_review_results SET evidence_json=? WHERE pm_message_id=? AND ${pending}`,
     JSON.stringify(result), row.pm_message_id);
-  if (!changed.changes) return;
-  publishReviewIn(w, p, worker, row.pm_message_id, fact, !stale || !reviewMovedOn(w.db, row.pm_message_id));
-  const ending = worker.status === "ended" ? renewEndState(w.db, worker.id) : null;
-  if (ending !== null) p.changes.push({ type: "message.updated", data: { message: w.messages.getMessage(ending)! } });
+  if (changed.changes) publishReviewIn(w, p, worker, row.pm_message_id, fact, !stale || !reviewMovedOn(w.db, row.pm_message_id));
 }

@@ -527,8 +527,8 @@ it.each(["none", "user", "pm", "session", "end"] as const)("stops calling a veri
 });
 
 it.each([
-  ["nothing", "done"], ["a message of the PM", "error"], ["a chat of the user", "error"], ["a new session", "error"],
-])("marks an ended reviewer the same everywhere when %s came after its verified PASS", async (later, mark) => {
+  ["nothing", "done"], ["a message of the PM", "cancelled"], ["a chat of the user", "done"], ["a new session", "done"],
+])("marks an ended reviewer by its last assignment when %s came after its verified PASS", async (later, mark) => {
   const { id } = await verifiedReview();
   if (later === "a message of the PM") f.hub("worker.send", { workerId: id, text: "more checks" });
   if (later === "a chat of the user") answerChat(id, chat(id), "Sure");
@@ -538,19 +538,19 @@ it.each([
   expect(workerMarks(f.ledger, f.pm.pm.id, id, { reload: true })).toEqual({ tab: mark, list: mark });
 });
 
-it("keeps an exclamation mark for a review that ended unverified, until its PASS is verified", async () => {
+it.each(["PASS", "FAIL"])("does not change the mark of an ended reviewer when its %s is verified later", async (verdict) => {
   const id = await start();
   await checkout(id);
-  report(id);
+  report(id, verdict);
   f.hub("worker.end", { workerId: id });
-  const marks = (reload = false) => workerMarks(f.ledger, f.pm.pm.id, id, { reload });
-  expect(marks()).toEqual({ chat: "error", tab: "error", list: "error" });
-  const sent: unknown[] = [];
-  f.ledger.onChange((change) => { if (change.type === "message.updated") sent.push(change.data.message.meta?.endState); });
+  const kept = () => f.db.get("SELECT meta FROM messages WHERE dedupe_key=?", `worker:${id}:ended`);
+  const before = kept();
+  const marks = { chat: "done", tab: "done", list: "done" };
+  expect(workerMarks(f.ledger, f.pm.pm.id, id)).toEqual(marks);
   await verify();
-  expect(sent).toContain("done");
-  expect(marks()).toEqual({ chat: "done", tab: "done", list: "done" });
-  expect(marks(true)).toEqual({ tab: "done", list: "done" });
+  expect(result(id)).toMatchObject({ verification: "verified", reportedVerdict: verdict });
+  expect(kept()).toEqual(before);
+  expect(workerMarks(f.ledger, f.pm.pm.id, id)).toEqual(marks);
 });
 
 it("tells the PM once that a direct chat overtook a verified result it had not received", async () => {

@@ -2,7 +2,6 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { WORK_CAPABILITIES, type GroupReport, type HistoryItem, type WorkPage } from "../shared/task-groups.ts";
 import { createClient, type HubClient } from "./client.ts";
-import { overFact } from "./next/workbench/work/work-rows.ts";
 import { CompletedGroupRow } from "./components/CompletedTab.tsx";
 import { reportOf } from "./test-work-window.ts";
 import { DeviceScope } from "./device-scope.tsx";
@@ -15,12 +14,6 @@ import { WorkVisit, type WorkAccess } from "./work-visit.ts";
 import { activityFact, groupSummary, reportLabel, reportStatus, sourceLabel } from "./worker-facts.ts";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
-
-it("keeps a failed review distinct from a successful turn on Done", () => {
-  const report = reportOf(3, 5, { reportedVerdict: "FAIL" });
-  expect(overFact({ latestReport: report, endState: "failed" }, "12:00")).toEqual({ state: "error", end: "Review failed" });
-  expect(overFact({ latestReport: reportOf(3, 6), endState: "done" }, "12:00")).toEqual({ state: "done", end: "12:00" });
-});
 
 const taskGroup = { id: 12, name: "Review" };
 function reviewState(group: "standalone" | "legacy" | "stable", windows = true) {

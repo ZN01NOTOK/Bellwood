@@ -81,8 +81,8 @@ it.each<[string, string, (worker: Worker) => void, boolean?]>([
   ["is let go before it says anything", "cancelled", () => {}],
   ["fails its turn", "error", (worker) => reply(worker, "Halfway", { ok: false })],
   ["gives up", "error", (worker) => reply(worker, formatted("放弃了")), false],
-  ["fails its review", "error", (worker) => reply(worker, formatted("做完了", `结论: FAIL\n验证提交: ${commit}\n`)), false],
-  ["claims a PASS that nobody verified", "error", (worker) => reply(worker, formatted("做完了", `结论: PASS\n验证提交: ${commit}\n`)), false],
+  ["reports that a review failed", "done", (worker) => reply(worker, formatted("做完了", `结论: FAIL\n验证提交: ${commit}\n`)), false],
+  ["claims a PASS that nobody verified", "done", (worker) => reply(worker, formatted("做完了", `结论: PASS\n验证提交: ${commit}\n`)), false],
 ])("shows one mark everywhere for an ended Worker that %s, also after a reload and in an old ledger", (_name, mark, work, natural = true) => {
   const worker = start(natural);
   work(worker);
@@ -95,8 +95,8 @@ it.each<[string, string, (worker: Worker) => void, boolean?]>([
   expect(marksOf(worker, true)).toEqual(listed);
   clean(worker);
   expect(marksOf(worker, true)).toEqual(listed);
-  // Cleaned before the end was kept: without words nothing proves an answer any more, and no other mark turns into a check.
+  // Cleaned before the end was kept: after a reply without words nothing tells an answer from work that was let go.
   forget(worker);
-  const left = mark === "done" && work.toString().includes('reply(worker, "")') ? "cancelled" : mark;
+  const left = work.toString().includes('reply(worker, "")') ? "notDone" : mark;
   expect(marksOf(worker, true)).toEqual({ tab: left, list: left, done: left, member: left });
 });

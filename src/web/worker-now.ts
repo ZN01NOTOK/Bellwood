@@ -8,7 +8,7 @@ import { workerEndedAtOf, workerOutcomesOf, workerPhaseOf, workersOf, type Worke
 import type { ConversationView, HubState } from "./state.ts";
 import { sandboxByWorker } from "./waiting-state.ts";
 import { workerWorkStatusOf } from "./work-status.ts";
-import { reportStatus } from "./worker-facts.ts";
+import { endStateOf, reportStatus } from "./worker-facts.ts";
 import { reviewSuperseded } from "./worker-status.ts";
 
 export interface WorkerNow {
@@ -30,10 +30,9 @@ function laterWork({ messages, turns }: ConversationView, outcome: WorkerOutcome
 
 const failureIn = ({ line }: WorkerOutcome) => (line.event === "turn_failed" || line.event === "worktree_failed" ? line.event : undefined);
 
-/** The ledger decided how it ended. The computer it is on may run a version that does not say so, and then it is not known. */
-function endedNow(state: HubState, { conversation, workerKind, endState }: ConversationView, latest: WorkerOutcome | null): WorkerNow {
-  const at = workerEndedAtOf(state, conversation.id) ?? conversation.purgedAt ?? null;
-  if (workerKind === "side_chat") return { state: "done", at };
+function endedNow(state: HubState, view: ConversationView, latest: WorkerOutcome | null): WorkerNow {
+  const at = workerEndedAtOf(state, view.conversation.id) ?? view.conversation.purgedAt ?? null;
+  const endState = endStateOf(view);
   return endState === "done" || endState === "failed" ? { state: endState, at: latest?.at ?? at } : { state: endState ?? "open", at };
 }
 

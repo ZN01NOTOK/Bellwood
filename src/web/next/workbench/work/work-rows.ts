@@ -2,9 +2,8 @@ import type { GroupEvent, GroupMember, GroupReport, WorkerEndState, WorkerFailur
 import { cleanWorkerTitle } from "../../../format.ts";
 import type { WorkerEntry } from "../../../selectors.ts";
 import type { TargetState } from "../../../ui/status-glyphs.tsx";
-import { activityFact, reportLabel, reportStatus } from "../../../worker-facts.ts";
+import { activityFact, endStateOf, reportLabel, reportStatus } from "../../../worker-facts.ts";
 import type { WorkStatus } from "../../../work-status.ts";
-import { reviewSuperseded } from "../../../worker-status.ts";
 import { clockOf, timeOrDay } from "./times.ts";
 
 /** What the row of a Worker, a step or a group says besides its name. It always has a mark. */
@@ -36,9 +35,8 @@ export const workerName = (workerId: number, title?: string): string => (title ?
 export function failureOf(report: GroupReport | null | undefined, failure?: WorkerFailure, reviewFailed = false): string {
   if (failure === "turn_failed") return "Turn failed";
   if (failure === "worktree_failed") return "Setup failed";
-  if (report?.reportedVerdict === "FAIL" && !reviewSuperseded(report.reviewFact)) return "Review failed";
+  if (report?.reportedVerdict === "FAIL") return "Review failed";
   if (report?.status === "gave_up") return "Gave up";
-  if (report?.reviewFact || report?.reportedVerdict) return reportLabel(report);
   return reviewFailed ? "Review failed" : "Failed";
 }
 
@@ -70,10 +68,12 @@ export function groupFact(workers: readonly WorkerEntry[], status: WorkStatus | 
 
 const END_MARKS: Readonly<Record<WorkerEndState, TargetState>> = { done: "done", failed: "error", cancelled: "cancelled" };
 
-/** A Worker that is over, wherever it is listed. An empty ring means that its computer did not say how it ended. */
-export function overFact({ latestReport, failure, endState }: Partial<Pick<GroupMember, "latestReport" | "failure" | "endState">>, time: string): RowFact {
+/** A Worker that is over, wherever it is listed. The verdict of a review stays in its report. An empty ring means that nothing says how it ended. */
+export function overFact(worker: Partial<Pick<GroupMember, "latestReport" | "failure">> & Parameters<typeof endStateOf>[0], time: string): RowFact {
+  const endState = endStateOf(worker);
   if (endState === undefined) return { state: "notDone", end: time };
-  return { state: END_MARKS[endState], end: endState === "done" ? time : endState === "cancelled" ? "Cancelled" : failureOf(latestReport, failure) };
+  const { latestReport: report, failure } = worker;
+  return { state: END_MARKS[endState], end: endState === "done" ? time : endState === "cancelled" ? "Cancelled" : failureOf(report && { ...report, reportedVerdict: null }, failure) };
 }
 
 export const endedFact = (member: Pick<GroupMember, "latestReport" | "failure" | "endedAt" | "endState">, today: number): RowFact =>

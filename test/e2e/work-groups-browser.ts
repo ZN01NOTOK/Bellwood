@@ -675,7 +675,7 @@ async function listStates(t: TestContext, browser: Browser, dir: string) {
     if (touch) await group.tap();
     else await group.click();
     await mark(row(page, "worker:" + running), "working");
-    await mark(row(page, "worker:" + ids.c), "error");
+    await mark(row(page, "worker:" + ids.c), "done");
     await mark(row(page, "worker:" + ids.a), "done");
     await scan(page, name + "-members");
     await page.close();
@@ -1026,7 +1026,7 @@ async function matrix(t: TestContext, browser: Browser, dir: string) {
     await review.waitFor();
     await review.scrollIntoViewIfNeeded();
     const before = await offset(page, "worker:" + ids.c);
-    await mark(review, "error");
+    await mark(review, "done");
     await scan(page, "deep-" + suffix);
     await review.click();
     await panel(page).getByRole("button", { name: "View reports" }).waitFor();
@@ -1394,12 +1394,9 @@ async function legacyEvidence(t: TestContext, browser: Browser, dir: string) {
   const page = await open(t, browser, f);
   const legacy = (index: number) => row(page, "worker:" + (f.ids.legacy! - 2 + index));
   const check = async () => {
-    await mark(legacy(0), "error");
-    assert.match(await legacy(0).ariaSnapshot(), /Review failed/);
-    for (const i of [0, 1, 2]) {
-      await legacy(i).waitFor();
-      assert.equal(await legacy(i).locator(i === 2 ? "[data-mark=cancelled]" : "[data-mark=error]").count(), 1);
-    }
+    // The verdict of a review stays in its report.
+    for (const i of [0, 1, 2]) await mark(legacy(i), i === 2 ? "cancelled" : "done");
+    assert.doesNotMatch(await legacy(0).ariaSnapshot(), /Review/);
   };
   assert.equal(await button(page, /Side discussion/).count(), 0);
   await done(page).click();

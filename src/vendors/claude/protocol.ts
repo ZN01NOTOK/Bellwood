@@ -14,6 +14,7 @@ import type {
   RateLimitWindow,
 } from "../../shared/index.ts";
 import { runPs } from "../../daemon/driver/process.ts";
+import { REBUILD_PROMPT_ARGS, rejectsSnapshotFlag } from "./prompt-snapshot.ts";
 import { claudePluginDirOf } from "./skills.ts";
 import { StreamingToolPreviewTracker, lineUuid, pickStepInput, userContent } from "../../daemon/driver/protocol.ts";
 import { toolResultOutputs } from "../_common/tool-output.ts";
@@ -287,7 +288,7 @@ export function mainModelWindow(result: Record<string, unknown>, model: string):
 
 export const CLAUDE_PERMISSION_PROMPT_TOOL = "stdio";
 
-export function buildClaudeArgs(session: AgentSessionRow, files: LaunchFiles, resume: boolean): string[] {
+export function buildClaudeArgs(session: AgentSessionRow, files: LaunchFiles, resume: boolean, rebuildPrompt = true): string[] {
   const args = [
     "-p",
     "--input-format",
@@ -305,6 +306,7 @@ export function buildClaudeArgs(session: AgentSessionRow, files: LaunchFiles, re
   if (session.role === "worker") {
     args.push("--exclude-dynamic-system-prompt-sections");
   }
+  if (rebuildPrompt) args.push(...REBUILD_PROMPT_ARGS);
   args.push("--append-system-prompt-file", files.promptFile);
   if (files.settingsFile) args.push("--settings", files.settingsFile);
   if (files.skillsDir) args.push("--plugin-dir", claudePluginDirOf(files.skillsDir));
@@ -313,7 +315,8 @@ export function buildClaudeArgs(session: AgentSessionRow, files: LaunchFiles, re
   return args;
 }
 
-export function detectArgsConflict(stderr: string): "session_in_use" | "no_conversation" | null {
+export function detectArgsConflict(stderr: string): "session_in_use" | "no_conversation" | "snapshot_flag" | null {
+  if (rejectsSnapshotFlag(stderr)) return "snapshot_flag";
   if (/Session ID \S+ is already in use/i.test(stderr)) return "session_in_use";
   if (/No conversation found/i.test(stderr)) return "no_conversation";
   return null;

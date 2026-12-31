@@ -31,6 +31,8 @@ export type ClaudeStartupOutcome = StartupOutcome<ReturnType<typeof detectArgsCo
 
 export interface Proc extends BaseProc<ClaudeStartupOutcome> {
   mainReply?: { model: string | null; context: number | null };
+  claudePath: string;
+  rebuildsPrompt: boolean;
   readonlyGate: ClaudeReadonlyGate | null;
   capabilities: Set<string>;
   toolPreviews: StreamingToolPreviewTracker;

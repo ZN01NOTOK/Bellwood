@@ -67,8 +67,11 @@ export interface Harness {
   stdinTexts(): string[];
   stdinBlocks(): string[][];
   argvs(): string[][];
+  /** What the model was given as the appended system prompt, one entry per process. */
+  modelPrompts(): string[];
   addSession(patch?: Partial<AgentSessionRow>): AgentSessionRow;
   launch: {
+    prompt: string;
     fingerprint: string;
     env: Record<string, string>;
     settings: boolean;
@@ -99,7 +102,7 @@ export function makeHarness(options: HarnessOptions = {}): Harness {
   writeFileSync(scriptFile, JSON.stringify(options.script ?? {}));
   const defaultExe = wrapScriptAsPlatformCli(FAKE_CLAUDE, dir, "fake-claude");
   const store = new MemorySessionStore();
-  const launch: Harness["launch"] = { fingerprint: "", env: {}, settings: false, fail: false, personaRevision: null, perSession: new Map(), writeScope: null, backgroundHoldMaxMs: null, readonly: null };
+  const launch: Harness["launch"] = { prompt: "你是项目经理。", fingerprint: "", env: {}, settings: false, fail: false, personaRevision: null, perSession: new Map(), writeScope: null, backgroundHoldMaxMs: null, readonly: null };
   const prepareCalls = new Map<SessionId, number>();
   const driver = createClaudeDriver({
     executablePath: defaultExe,
@@ -109,7 +112,7 @@ export function makeHarness(options: HarnessOptions = {}): Harness {
       if (launch.fail) throw new Error("prepareLaunch 坏了");
       const launchDir = join(dir, "launch", String(session.id));
       mkdirSync(launchDir, { recursive: true });
-      writeFileSync(join(launchDir, "prompt.md"), "你是项目经理。");
+      writeFileSync(join(launchDir, "prompt.md"), launch.prompt);
       let settingsFile: string | undefined;
       if (launch.settings) {
         settingsFile = join(launchDir, "settings.json");
@@ -211,6 +214,7 @@ export function makeHarness(options: HarnessOptions = {}): Harness {
     stdinTexts,
     stdinBlocks,
     argvs: () => log().flatMap((e) => (e.kind === "argv" ? [e.argv] : [])),
+    modelPrompts: () => log().flatMap((e) => (e.kind === "model_prompt" ? [e.text] : [])),
     addSession,
     launch,
     prepareCalls,

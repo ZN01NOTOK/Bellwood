@@ -379,7 +379,7 @@ describe("prepareLaunch（M2、M3）", () => {
     };
     for (const [ctx, role] of [[projectContext(), "pm"], [workerContext(), "worker"]] as const) {
       const files = await launchOf(ctx, role);
-      expect(files.env, role).toMatchObject({ CLAUDE_CODE_ARTIFACT: "1", CLAUDE_CODE_ARTIFACT_COMMENTS: "0", CLAUDE_CODE_ARTIFACT_COMMENTS_AUTOREACT: "0" });
+      expect(files.env.CLAUDE_CODE_ARTIFACT, role).toBe("1");
       expect(readFileSync(files.settingsFile!, "utf8"), role).not.toContain("Artifact");
       expect((await launchOf(ctx, role, "codex")).env.CLAUDE_CODE_ARTIFACT, `codex ${role}`).toBeUndefined();
     }

@@ -322,7 +322,8 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
         let resume = proc?.resume ?? this.resumeFor(st);
         for (let switchedId = false; ; ) {
           if (!proc) {
-            const resolved = files ?? (await this.resolveLaunchFiles(st, null)).files;
+            // Files prepared for the replaced process reuse its memory listing, but the rebuilt prompt must list the current files.
+            const resolved = files && !files.memoryListing ? files : (await this.resolveLaunchFiles(st, null)).files;
             if (this.consumeStoppedBatch(st, batch)) return;
             proc = await this.#spawn(st, resume, resolved);
           }
@@ -350,9 +351,8 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
             if (outcome.reason === "interrupt") return;
             throw DriverError.closedBefore("system/init", outcome.reason);
           }
-          const triedFlag = proc.rebuildsPrompt;
           proc = null;
-          if (outcome.conflict === "snapshot_flag" && triedFlag) continue;
+          if (outcome.conflict === "snapshot_flag") continue;
           if (outcome.conflict && !switchedId && !outcome.timedOut) {
             resume = outcome.conflict === "session_in_use";
             switchedId = true;
@@ -722,7 +722,9 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
       const at = this.beginProcessClose(st, proc);
       if (!proc.initSeen) {
         if (proc.closing === null) {
-          const conflict = detectArgsConflict(proc.stderr);
+          const detected = detectArgsConflict(proc.stderr);
+          // A launch that already omitted the flag has nothing left to drop, so it is an ordinary startup failure.
+          const conflict = detected === "snapshot_flag" && !proc.rebuildsPrompt ? null : detected;
           if (conflict === "snapshot_flag") {
             this.#snapshotFlagRejected = { path: proc.claudePath, until: Date.now() + CLAUDE_REJECTED_FLAG_RETRY_MS };
             this.logSession(st.id, "claude 不认识 --system-prompt-snapshot，去掉后重新启动");

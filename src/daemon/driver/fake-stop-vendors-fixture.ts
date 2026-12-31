@@ -12,6 +12,7 @@ import {
   type ConversationId,
   type Driver,
   type DriverEvent,
+  type DriverOptions,
   type LaunchFiles,
   type SessionId,
 } from "../../shared/index.ts";
@@ -114,7 +115,7 @@ rl.on("line", (line) => {
     send({ jsonrpc: "2.0", id: msg.id, result: {} });
     return;
   }
-  if (msg.method === "thread/start") {
+  if (msg.method === "thread/start" || msg.method === "thread/resume") {
     send({ jsonrpc: "2.0", method: "thread/started", params: { thread: { id: threadId } } });
     send({ jsonrpc: "2.0", id: msg.id, result: { thread: { id: threadId, model: "gpt-5.4" } } });
     return;
@@ -300,7 +301,7 @@ export function makeOtherAcpVendorHarness(
     script?: FakeAcpScript;
     interruptGraceMs?: number;
     shutdownGraceMs?: number;
-    prepareLaunch?: (row: AgentSessionRow) => Promise<LaunchFiles>;
+    prepareLaunch?: DriverOptions["prepareLaunch"];
   } = {},
 ) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), `bellwood-${vendor}-stop-`)));

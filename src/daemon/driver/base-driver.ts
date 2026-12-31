@@ -481,7 +481,7 @@ export abstract class BaseSessionDriver<
     if (st.ended || this.opts.workerExit?.allowed(st.id, "model", st.executionId) === false) return;
     if (opts.relaunchNote !== undefined) st.relaunchNote = opts.relaunchNote;
     const batch = this.takeBatch(st);
-    if (batch) await this.startup(st, batch, null, opts.files?.memoryListing ? null : opts.files); // Files prepared for the old process carry its stale memory listing.
+    if (batch) await this.startup(st, batch, null, opts.files);
   }
 
   #isProcStale(proc: TProc): boolean {

@@ -1,8 +1,9 @@
 // 续接老会话时模型拿到的开场：claude 默认沿用会话第一次请求时记下的系统提示词，Bellwood 升级后要换成当前的，历史照旧。
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FAKE_CLAUDE, makeHarness, type Harness } from "../../daemon/driver/test-helpers.ts";
+import { writeExecutableNodeScript } from "../../../test/fake-cli-shim.ts";
 import { createClaudeForker } from "./handover.ts";
 
 const FLAG = "--system-prompt-snapshot";
@@ -137,5 +138,34 @@ describe("老版本 claude 不认识这个参数", () => {
       [false, true],
       [false, false],
     ]);
+  });
+
+  it("去掉参数后还报不认识它：按启动失败报出来，不当成会话编号冲突换编号重试", async () => {
+    h = makeHarness();
+    const runs = join(h.dir, "runs");
+    const executablePath = writeExecutableNodeScript(
+      join(h.dir, "always-rejects"),
+      `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(runs)}, JSON.stringify(process.argv) + "\\n");
+process.stderr.write("error: unknown option '${FLAG}'\\n");
+process.exit(1);
+`,
+    );
+    await h.driver.shutdown();
+    h = makeHarness({ dir: h.dir, driver: { executablePath } });
+    const s = h.addSession({ hasCompletedTurn: true });
+    await expect(h.driver.send(s.id, user(1, "你好"))).rejects.toMatchObject({
+      code: "spawn_failed",
+      message: expect.stringContaining(FLAG),
+    });
+    const argvs = readFileSync(runs, "utf8").trim().split("\n").map((line) => JSON.parse(line) as string[]);
+    expect(argvs.map((argv) => [argv.includes(FLAG), argv.includes("--resume")])).toEqual([
+      [true, true],
+      [false, true],
+    ]);
+    expect(h.of("session.exited").map((e) => e.reason)).toEqual(["startup_failed"]);
+    expect(h.of("message.delivered")).toEqual([]);
+    rmSync(h.dir, { recursive: true, force: true });
   });
 });

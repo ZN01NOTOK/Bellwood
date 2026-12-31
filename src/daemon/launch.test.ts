@@ -372,6 +372,20 @@ describe("prepareLaunch（M2、M3）", () => {
     for (const key of Object.keys(WORKER_ENV)) expect(files.env[key]).toBeUndefined();
   });
 
+  it("turns Artifacts on for a writable Claude PM and Worker without a new allow rule, and never for read-only Workers or other vendors", async () => {
+    const launchOf = async (ctx: LaunchContext, role: "pm" | "worker", vendor: AgentSessionRow["vendor"] = "claude") => {
+      contexts.set(9, { ...ctx, vendor: vendor as LaunchContext["vendor"] });
+      return make()({ ...row(9, dir, role), vendor });
+    };
+    for (const [ctx, role] of [[projectContext(), "pm"], [workerContext(), "worker"]] as const) {
+      const files = await launchOf(ctx, role);
+      expect(files.env.CLAUDE_CODE_ARTIFACT, role).toBe("1");
+      expect(readFileSync(files.settingsFile!, "utf8"), role).not.toContain("Artifact");
+      expect((await launchOf(ctx, role, "codex")).env.CLAUDE_CODE_ARTIFACT, `codex ${role}`).toBeUndefined();
+    }
+    expect((await launchOf(workerContext({ readonly: true }), "worker")).env.CLAUDE_CODE_ARTIFACT).toBeUndefined();
+  });
+
   it("有项目的项目经理：启动前建好 <数据目录>/worktrees/<项目编号>/（--add-dir 要求目录在）；重复调没事", async () => {
     const target = projectWorktreesDir(worktreesDir, projectContext().project!.id);
     expect(existsSync(target)).toBe(false);

@@ -221,27 +221,3 @@ describe("buildForkSettings：复制出来写交接的那份", () => {
     expect(JSON.stringify(own)).toBe(before);
   });
 });
-
-describe("design grant", () => {
-  const grant = { design: true } as const;
-
-  it("adds only the publishing tool and its switches to a writable Worker", () => {
-    const plain = buildSessionSettings({ role: "worker", ...base });
-    expect(buildSessionSettings({ role: "worker", ...base, ...grant })).toEqual({
-      ...plain,
-      permissions: { ...plain.permissions, allow: [allowHub, "Artifact"] },
-    });
-    expect(sessionEnv("worker", true)).toEqual({
-      ...WORKER_ENV, CLAUDE_CODE_ARTIFACT: "1", CLAUDE_CODE_ARTIFACT_AUTO_OPEN: "0", CLAUDE_CODE_ARTIFACT_COMMENTS: "0",
-    });
-    expect(sessionEnv("worker")).toEqual(WORKER_ENV);
-  });
-
-  it("never reaches a PM or a read-only session, even if passed by mistake", () => {
-    const readonly = { policy: buildReadonlyPolicy({ homeDir: "/Users/u", stateDir: base.stateDir }), denyWrite: [] };
-    for (const input of [{ role: "pm", ...base }, { role: "worker", ...base, readonly }] as const) {
-      expect(buildSessionSettings({ ...input, ...grant })).toEqual(buildSessionSettings(input));
-    }
-    expect(sessionEnv("pm", true)).toEqual({});
-  });
-});

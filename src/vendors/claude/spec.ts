@@ -82,7 +82,7 @@ export default defineVendor({
         "__remote-workflow",
         "workflow-launch-exec",
       ]),
-      ...blockedCommands(ACCOUNT_BLOCKED, ["login", "logout", "usage-credits", "extra-usage", "design", "design-consent", "design-revoke"]),
+      ...blockedCommands(ACCOUNT_BLOCKED, ["login", "logout", "usage-credits", "extra-usage", "design-consent", "design-revoke"]),
       ...blockedCommands(TERMINAL_BLOCKED, ["doctor", "checkup", "color", "focus", "reload-plugins", "heapdump"]),
     },
   },
@@ -145,14 +145,5 @@ export default defineVendor({
     isolation: { skill: "session", mcp: "session", connector: "session" },
     // skillOverrides cannot disable plugin skills; deny the Skill call instead (claude 2.1.326).
     pluginIsolation: { skill: "tool_deny" },
-    design: {
-      name: "Claude Design",
-      // `claude -p` hides the Artifact tool without the first switch (claude 2.1.354). The others stop it from opening
-      // a browser on the host and from starting turns of its own when someone comments on the page.
-      env: { CLAUDE_CODE_ARTIFACT: "1", CLAUDE_CODE_ARTIFACT_AUTO_OPEN: "0", CLAUDE_CODE_ARTIFACT_COMMENTS: "0" },
-      allow: ["Artifact"],
-      how: "动手前先确认有 `Artifact` 工具，清单里没看到就用 `ToolSearch` 找一次。用 `design` 技能，没有这个技能就用 `Artifact` 里的 Claude Design 模板。先按模板新建，再把内容写进去。",
-      missing: "Claude Code 版本太旧（建议 2.1.327 以上）、没有用 claude.ai 账号登录，或者账号、组织没开放这项功能",
-    },
   },
 });

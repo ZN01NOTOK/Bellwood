@@ -252,7 +252,6 @@ export function launchContextFor(w: WorkersCtx, session: AgentSessionRow): Launc
     ...(workerRole === null ? {} : { workerRole }),
     ...(approval === null ? {} : { outerSandboxApproval: approval }),
     ...workerCapabilitiesOfRow(w, worker.id),
-    ...(w.db.get("SELECT 1 FROM worker_design_grants WHERE worker_id = ?", worker.id) ? { design: true } : {}),
     ...(isAgentVendor(session.vendor) ? { vendor: session.vendor } : {}),
   };
 }

@@ -17,7 +17,7 @@ export default defineVendorDaemon({
   forkers: CLAUDE_FORKERS,
   transcriptPath: claudeTranscriptPath,
   capabilityLaunch: (caps) => ({ settings: claudeCapabilitySettings(caps), deny: claudeCapabilityDenyRules(caps) }),
-  launchFiles: (input) => ({ settings: JSON.stringify(buildSessionSettings(input), null, 2) + "\n", env: sessionEnv(input.role, input.design) }),
+  launchFiles: (input) => ({ settings: JSON.stringify(buildSessionSettings(input), null, 2) + "\n", env: sessionEnv(input.role, input.artifacts) }),
   sync: claudeSyncAdapter,
   setup: claudeSetupAdapter,
   queryQuota: queryClaudeQuota,

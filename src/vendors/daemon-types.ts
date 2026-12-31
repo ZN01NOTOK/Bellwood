@@ -211,7 +211,8 @@ interface VendorLaunchInput {
   readonly?: { policy: ReadonlyPolicy; denyWrite: string[] };
   capabilities?: SessionCapabilities;
   autoCompactWindow?: number;
-  design?: true;
+  /** Set for writable PM and Worker sessions, never for read-only or Router ones. */
+  artifacts?: boolean;
 }
 
 interface VendorLaunchFiles {

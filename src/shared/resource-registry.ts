@@ -271,7 +271,6 @@ const SQLITE_TABLE_ENTRIES: readonly ResourceRegistryEntry[] = [
     limit("WORKER_ROLE_CHANGES_LIMIT", WORKER_ROLE_CHANGES_LIMIT, "rows"),
   ]),
   table("worker_group_labels", "retained_metadata", "src/daemon/ledger/workers/create.ts", "migrations/0075_worker_group.sql", "automatic"),
-  table("worker_design_grants", "retained_metadata", "src/daemon/ledger/workers/create.ts", "migrations/0096_worker_design_grants.sql", "automatic"),
   table("task_groups", "retained_metadata", "src/daemon/ledger/task-groups.ts", "migrations/0076_task_groups.sql", "automatic"),
   table("task_group_status", "retained_metadata", "src/daemon/ledger/group-status.ts", "migrations/0089_task_group_status.sql", "automatic"),
   table("graph_worker_evidence", "retained_metadata", "src/daemon/ledger/task-groups.ts", "migrations/0076_task_groups.sql", "automatic"),

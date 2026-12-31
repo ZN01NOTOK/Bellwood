@@ -37,7 +37,6 @@ import type {
   RoleCatalogLine,
   SandboxPlatform,
   SetupOutcome,
-  VendorDesignSpec,
   VendorSpec,
   WorkerCapabilities,
   WorkerOuterSandboxMode,
@@ -713,7 +712,6 @@ export function buildWorkerFirstMessage(input: {
   worker: Pick<WorkerRecord, "id" | "title" | "workspace" | "worktreePath" | "branch" | "readonly" | "takeoverOf" | "review">;
   task: string;
   inheritedFromUpstreamWorkerId?: number | null;
-  design?: VendorDesignSpec;
 }): string {
   return [
     `你是 Worker #${input.worker.id}（${input.worker.title}）。`,
@@ -721,23 +719,7 @@ export function buildWorkerFirstMessage(input: {
       inheritedFromUpstreamWorkerId: input.inheritedFromUpstreamWorkerId,
     }),
     `# 你的任务\n\n${input.task.trim()}`,
-    ...(input.design === undefined ? [] : [designSection(input.design)]),
   ].join("\n\n");
-}
-
-// Kept out of the system prompt so every other Worker keeps the shared cached prefix.
-function designSection(design: VendorDesignSpec): string {
-  return `# 发布设计
-
-系统只为你这个 Worker 放行了 ${design.name} 发布，用来交出一个仅用户本人可见的网址。
-
-- ${design.how}
-- 任务没说的细节自己定，不用反问。要发布的文件放在当前工作目录里，别处的文件会被拒绝。
-- 只新建一个页面，不给页面申请连接器、下载等额外能力。不分享，不公开，不动用户的其他页面。之后让你修改时，更新同一个网址。
-- 内容写入成功才算完成，只有空白页不算。把工具这次返回的网址原样写进汇报，不要自己拼。
-- 找不到工具、被拒绝、发布失败或结果不明时，停下来汇报。写明工具给的原话，以及页面是否可能已经建好。不要重试，也不要换别的途径发布。
-- 找不到工具，常见原因是${design.missing}。组织要求人工审批时，告诉用户只能由本人在 ${design.name} 里操作，或请管理员调整。
-- 中断后接着做时，先核对是否已经建过页面。内容完整就直接汇报那个网址，不要再建一个。`;
 }
 
 export function independentReviewBrief(version: ReviewVersion): string {

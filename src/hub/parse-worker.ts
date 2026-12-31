@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { protectionFields, startProtectionFlags } from "./parse-protection.ts";
 import { groupStartFields } from "./parse-group.ts";
 import { requestId, startConfirmationError } from "../shared/task-group-input.ts";
-import { workerDesignConflict } from "../shared/worker-protection.ts";
 import { workerQueueConflict } from "../shared/worker-queue.ts";
 import { validateAskOptions } from "../shared/domain.ts";
 import { checkWorkerGroup } from "../shared/worker-group.ts";
@@ -31,7 +30,7 @@ export function parseWorkerCommand({ group, action, rest, values }: GroupArgs): 
   if (group === "worker" && action === "start") {
     allowOnly(
       values,
-      [...startProtectionFlags, "queue", "title", "group", "new-group", "group-id", "include", "request-id", "confirm-start", "role", "vendor", "model", "effort", "clear-effort", "max-time", "readonly", "design", "caps", "allow", "no-outer-sandbox", "no-worktree", "node", "graph", "stdin"],
+      [...startProtectionFlags, "queue", "title", "group", "new-group", "group-id", "include", "request-id", "confirm-start", "role", "vendor", "model", "effort", "clear-effort", "max-time", "readonly", "caps", "allow", "no-outer-sandbox", "no-worktree", "node", "graph", "stdin"],
       "worker start",
     );
     expectPositionals(rest, 0, "worker start");
@@ -69,7 +68,6 @@ export function parseWorkerCommand({ group, action, rest, values }: GroupArgs): 
     if (normalizedEffort !== undefined) body.effort = normalizedEffort;
     if (values["max-time"] !== undefined) body.maxTimeMs = maxTimeMsOf(values["max-time"]);
     if (values.readonly === true) body.readonly = true;
-    if (values.design === true) body.design = true;
     if (values.caps !== undefined || values.allow !== undefined) {
       const caps = workerCapabilitiesOf(values.caps, values.allow);
       if ("error" in caps) throw new UsageError(caps.error.replace(/\bcaps\b/g, "--caps").replace(/\ballow\b/g, "--allow"));
@@ -83,8 +81,8 @@ export function parseWorkerCommand({ group, action, rest, values }: GroupArgs): 
       body.node = values.node.trim();
     }
     if (values.graph !== undefined) body.graphId = idOf(values.graph, "worker start", "任务图");
-    const conflict = workerQueueConflict(body) ?? workerDesignConflict(body);
-    if (conflict !== null) throw new UsageError(conflict);
+    const queueError = workerQueueConflict(body);
+    if (queueError !== null) throw new UsageError(queueError);
     if (takeover) {
       return { command: "worker.start", body, textSource: values.stdin === true ? { kind: "stdin" } : null, textField: "task", textOptional: true };
     }

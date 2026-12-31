@@ -34,7 +34,7 @@ interface WorkerResult {
 
 type ResultMeta = WorkerMessageMeta & { answeredPmInput?: Attribution };
 
-function resultRow(db: Db, workerId: number) {
+function resultRow(db: Db, workerId: number, before = Number.MAX_SAFE_INTEGER) {
   return db.get<ResultRow>(
     `SELECT w.worker_conversation_id conversation, w.kind, ${ordinaryWorkerSql} ordinary,
        e.meta->>'$.endState' endState,
@@ -46,9 +46,9 @@ function resultRow(db: Db, workerId: number) {
        AND json_valid(e.meta) AND e.meta->>'$.event'='ended' AND e.meta->>'$.workerId'=w.id
        AND e.meta->>'$.workerConversationId'=w.worker_conversation_id
      LEFT JOIN messages m ON m.id=(SELECT id FROM messages WHERE worker_id=w.id AND conversation_id=w.pm_conversation_id
-       AND sender='system' AND kind='worker' AND json_valid(meta)
+       AND sender='system' AND kind='worker' AND json_valid(meta) AND id<?
        AND meta->>'$.event' IN ('report','turn_failed','worktree_failed') ORDER BY id DESC LIMIT 1)
-     WHERE w.id=?`, workerId)!;
+     WHERE w.id=?`, before, workerId)!;
 }
 
 export function observedReportPr(line: WorkerMessageMeta) {
@@ -111,13 +111,22 @@ function lastTask(db: Db, workerId: number, row: ResultRow) {
 }
 
 function plainEnd(db: Db, workerId: number, row: ResultRow, line: ResultMeta | null): WorkerEndState | null {
+  const before = line?.event === "turn_failed" ? resultRow(db, workerId, row.id!) : null;
+  if (before?.meta) {
+    if (row.purged) return null;
+    // A failed answer to the user changes nothing about an assignment that was already settled.
+    if (db.get("SELECT 1 FROM messages WHERE id=? AND sender='user'", line!.turnMessageId ?? null)) {
+      const end = plainEnd(db, workerId, { ...before, retained: null }, JSON.parse(before.meta) as ResultMeta);
+      if (end === "done" || end === "failed") return end;
+    }
+  }
   const result = classify(db, workerId, row);
   if (result.id !== undefined) return result.failure || result.report?.status === "gave_up" ? "failed" : "done";
   if (result.outcome !== "cancelled") return null;
   if (line?.event !== "report" || plainReportOf(line) !== "empty") return "cancelled";
   // A reply without words settles nothing for the PM, but the Worker did finish its assignment.
   const task = lastTask(db, workerId, row);
-  return task ? !task.open && !task.asked && task.id < row.id! ? "done" : "cancelled" : null;
+  return task ? !task.open && task.status !== "failed" && !task.asked && task.id < row.id! ? "done" : "cancelled" : null;
 }
 
 /** A review or a step of a graph. A review that waits to be verified is handed in, but has no line for the PM yet. */

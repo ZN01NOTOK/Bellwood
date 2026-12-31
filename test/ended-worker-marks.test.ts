@@ -35,11 +35,11 @@ const ask = ({ id }: Worker) => {
     VALUES(?,?,'system','text','Choose',?,'question',?,?)`, f.pm.conversation.id, id, JSON.stringify({ event: "question", workerId: id }), f.now(), f.now());
   f.end(id);
 };
-const askAsUser = ({ id, workerConversationId }: Worker, text: string) => {
+const askAsUser = ({ id, workerConversationId }: Worker, text: string, ok = true) => {
   const messageIds = [f.ledger.postUserMessage({ conversationId: workerConversationId, clientId: text, text }).messageId];
   for (const type of ["message.delivered", "message.processing"] as const) f.emit(id, { type, messageIds, at: f.now() });
   f.emit(id, { type: "agent.text", uuid: text, text: "Sure", at: f.now() });
-  f.end(id, { messageIds });
+  f.end(id, { messageIds, ok });
 };
 
 /** The mark of one Worker in every place of the desktop that lists it. */
@@ -70,6 +70,17 @@ it.each<[string, string, (worker: Worker) => void, boolean?]>([
   ["answers in its own words", "done", (worker) => reply(worker, "The parser is fixed.")],
   ["says in its own words that it did not work", "done", (worker) => reply(worker, "I could not make it work.")],
   ["answers, and is then only asked something by the user", "done", (worker) => { reply(worker, "Fixed."); askAsUser(worker, "Which file?"); }],
+  ["answers, and then fails twice to answer the user", "done", (worker) => { reply(worker, "Fixed."); askAsUser(worker, "Which file?", false); askAsUser(worker, "And now?", false); }],
+  ["leaves no words, and then fails to answer the user", "done", (worker) => { reply(worker, ""); askAsUser(worker, "Which file?", false); }],
+  ["fails at the work that was added", "error", (worker) => { reply(worker, "Fixed."); send(worker, "Also the tests"); reply(worker, "Halfway", { ok: false }); }],
+  ["fails at the work that was added, and then to answer the user", "error", (worker) => {
+    reply(worker, "Fixed."); send(worker, "Also the tests"); reply(worker, "Halfway", { ok: false }); askAsUser(worker, "What broke?", false);
+  }],
+  ["fails to answer the user, and is let go before it answers the work that was added", "cancelled", (worker) => {
+    reply(worker, "Fixed."); askAsUser(worker, "Which file?", false); send(worker, "Also the tests");
+  }],
+  ["only asks, and then fails on the answer of the user", "error", (worker) => { ask(worker); askAsUser(worker, "The first", false); }],
+  ["gives up, and then fails to answer the user", "error", (worker) => { reply(worker, formatted("放弃了")); askAsUser(worker, "Why?", false); }, false],
   ["answers the work that was added", "done", (worker) => { reply(worker, "Fixed."); send(worker, "Also the tests"); reply(worker, "Added."); }],
   ["leaves no words", "done", (worker) => reply(worker, "")],
   ["reports its work done", "done", (worker) => reply(worker, formatted("做完了")), false],
@@ -95,8 +106,9 @@ it.each<[string, string, (worker: Worker) => void, boolean?]>([
   expect(marksOf(worker, true)).toEqual(listed);
   clean(worker);
   expect(marksOf(worker, true)).toEqual(listed);
-  // Cleaned before the end was kept: after a reply without words nothing tells an answer from work that was let go.
+  // Cleaned before the end was kept: nothing tells an answer without words from work that was let go, or whose turn failed after an earlier result.
   forget(worker);
-  const left = work.toString().includes('reply(worker, "")') ? "notDone" : mark;
+  const lines = f.db.all<{ event: string }>("SELECT meta->>'$.event' event FROM messages WHERE worker_id=? AND meta->>'$.event' IN ('report','turn_failed') ORDER BY id", worker.id);
+  const left = work.toString().includes('reply(worker, "")') || (lines.length > 1 && lines.at(-1)!.event === "turn_failed") ? "notDone" : mark;
   expect(marksOf(worker, true)).toEqual({ tab: left, list: left, done: left, member: left });
 });

@@ -579,20 +579,15 @@ button.t-group-toggle:active > .t-group-label { background: var(--t-press); }
   .t-group:not([data-phone]) .t-group-toggle[aria-expanded="true"]:not(:hover, :focus-visible) .t-group-turn { clip-path: inset(50%); }
 }
 
-/* scroll-area.ts: styles.css shows the bar while it moves. The script writes the --more parts and --bar, the width that the bar takes. */
+/* scroll-area.ts: styles.css shows the bar while it moves. The script writes --bar, the width that the bar takes, and the --more parts where content fades. */
 [data-scrolls] {
   min-width: 0;
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  --bottom-fade: calc(var(--more-bottom, 0) * var(--t-scroll-fade));
-  mask-image:
-    linear-gradient(to top, transparent, black var(--bottom-fade), black calc(100% - var(--more-top, 0) * var(--fade-top, var(--t-scroll-fade))), transparent),
-    linear-gradient(to right, transparent, black calc(var(--more-left, 0) * var(--t-scroll-fade)), black calc(100% - var(--more-right, 0) * var(--t-scroll-fade)), transparent);
-  mask-composite: intersect;
 }
-[data-area="chat"] [role="log"][data-scrolls] {
-  --bottom-fade: 0px;
+[data-scrolls="chat"] {
+  mask-image: linear-gradient(transparent, black calc(var(--more-top, 0) * var(--t-scroll-fade)));
   /* Extend the scrollport under the curve without moving the last line. */
   margin-bottom: calc(0px - var(--t-radius-message-box));
   padding-bottom: var(--t-radius-message-box);
@@ -601,7 +596,8 @@ button.t-group-toggle:active > .t-group-label { background: var(--t-press); }
 /* The wheel over code or a chart still moves what it stands in. */
 [data-scrolls] [data-scrolls] { overscroll-behavior: auto; }
 /* The bar stands in the space at the end, so rows keep the edge of what is above them. */
-[data-scrolls="list"] { overflow-x: hidden; padding-right: max(0px, calc(0.5rem - var(--bar, 0px))); padding-left: 0.5rem; }
+:is([data-scrolls="list"], [data-scrolls="projects"]) { overflow-x: hidden; padding-right: max(0px, calc(0.5rem - var(--bar, 0px))); padding-left: 0.5rem; }
+[data-scrolls="projects"] { mask-image: linear-gradient(transparent, black calc(var(--more-top, 0) * var(--t-scroll-fade)), black calc(100% - var(--more-bottom, 0) * var(--t-scroll-fade)), transparent); }
 
 /* popover.tsx and menu.tsx: the float draws the window, and the area in it scrolls. */
 .t-float {
@@ -1094,7 +1090,6 @@ button.t-set-main:active:not([aria-disabled="true"]) { --t-soft: var(--t-soft-pr
 .t-box-body[data-files] textarea.t-input { flex-basis: auto; }
 .t-box-files { display: flex; min-height: var(--t-chip-height); max-height: 22dvh; flex-wrap: wrap; gap: 0.5rem; margin-left: -0.5rem; }
 .t-box textarea.t-input { min-height: 1.3125rem; }
-.t-box-body > textarea.t-input { mask-image: none; }
 /* WebKit needs both dimensions to keep keystroke layout inside the textarea. */
 .t-box textarea.t-input[data-single] { flex: none; field-sizing: fixed; width: 100%; height: 1lh; }
 /* WebKit can repaint only the cleared draft's width unless the textarea itself changes color. */
@@ -1187,8 +1182,7 @@ button.t-quiet:not([data-bare]) > .t-quiet-main[data-marked] { margin-right: 0.3
 .t-table tbody > tr:last-child > td { border-bottom: 0; }
 
 /* file-content.tsx */
-/* Its headings stay at the top, so only its other edges fade. */
-.t-csv { --fade-top: 0rem; flex: 1; padding: 0 1.25rem 0.75rem; color: var(--t-body); font: var(--t-type-message); white-space: nowrap; }
+.t-csv { flex: 1; padding: 0 1.25rem 0.75rem; color: var(--t-body); font: var(--t-type-message); white-space: nowrap; }
 .t-csv:focus-visible { outline: 2px solid var(--t-focus, var(--t-ink)); outline-offset: -2px; }
 .t-csv > table { border-collapse: separate; border-spacing: 0; }
 .t-csv th { position: sticky; top: 0; background: var(--t-base); }

@@ -28,7 +28,7 @@ export function KeptOutcome({ outcome: { id, line, reportBody } }: { outcome: Wo
 /** What is left of a Worker whose messages were cleared: its reports, and why it stopped. */
 export function ClearedChat({ device, outcomes }: { device: DeviceKey; outcomes: readonly WorkerOutcome[] }) {
   const [opened] = useState(createOpened);
-  const scroll = useScrollArea<HTMLDivElement>();
+  const scroll = useScrollArea<HTMLDivElement>(undefined, "chat");
   const acts = useMemo<ChatActs>(() => ({ device, opened, player: idlePlayer }), [device, opened]);
   return (
     <ChatActsContext.Provider value={acts}>

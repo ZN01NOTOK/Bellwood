@@ -164,7 +164,7 @@ describe("Projects", () => {
     for (const name of ["小林", "老马", "新来的"]) {
       expect(row(name)).toHaveTextContent(name);
       expect(row(name).closest("li")).toHaveTextContent(new RegExp(`^${name}$`));
-      expect(row(name).closest("[data-scrolls]")).toHaveAttribute("data-scrolls", "list");
+      expect(row(name).closest("[data-scrolls]")).toHaveAttribute("data-scrolls", "projects");
     }
     expect(nav()).not.toHaveTextContent("小林你好");
     expect(nav()).not.toHaveTextContent("老马在");

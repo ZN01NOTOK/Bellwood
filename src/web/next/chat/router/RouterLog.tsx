@@ -78,7 +78,7 @@ export const RouterLog = memo(function RouterLog({ computerPms, wanted, acts, ..
       wanted.shown();
     },
   });
-  const scroll = useScrollArea(log.logRef);
+  const scroll = useScrollArea(log.logRef, "chat");
   const [opened] = useState(createOpened);
   const shared = useMemo(() => ({ device: hostKey, opened, player }), [hostKey, opened, player]);
   const { loadEarlier: retry } = log;

@@ -109,6 +109,7 @@ it("shows what was said, where it went and what the projects reported, and count
     ] })],
     items: [report(), report({ id: 202, summary: "And released", createdAt: 31_000 })],
   });
+  expect(page().getByRole("log")).toHaveAttribute("data-scrolls", "chat");
   const log = within(page().getByRole("log"));
   expect(log.getByText("Which project is busy?")).toBeInTheDocument();
   expect(log.getByText("busy").tagName).toBe("STRONG");

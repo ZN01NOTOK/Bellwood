@@ -7,7 +7,6 @@ import type { LaunchFiles } from "../../shared/driver.ts";
 import { ENV_HUB_SOCK, ENV_HUB_TOKEN } from "../../shared/hub.ts";
 import { PM_AUTO_COMPACT_WINDOW } from "../../shared/limits.ts";
 import { buildForkSettings, buildSessionSettings } from "./settings.ts";
-import { pinLaunchedPrompt } from "./prompt-snapshot.ts";
 import { createClaudeForker, claudeProjectDirName, CLAUDE_FORKERS } from "./handover.ts";
 import { ForkUnsupportedError, type ForkSource } from "../../daemon/handover/forker.ts";
 import { FORKERS } from "../../daemon/handover/forkers.ts";
@@ -40,7 +39,6 @@ process.stdin.on("end", () => {
     ${buildAtomicWriteSnippet("process.env.FAKE_BG_PID_FILE", "`${bg.pid}\\n`")}
   }
   const mode = process.env.FAKE_MODE ?? "ok";
-  if (mode === "old" && process.argv.includes("--system-prompt-snapshot")) { process.stderr.write("error: unknown option '--system-prompt-snapshot'\\n"); process.exit(1); }
   if (mode === "hang") { setInterval(() => {}, 1000); return; }
   if (mode === "fail") { process.stderr.write("boom"); process.exit(3); }
   const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
@@ -121,31 +119,6 @@ describe("write：claude -p --resume 原编号 --fork-session --no-session-persi
     expect(argv).not.toContain("--input-format");
     expect(stdin).toBe("请写交接");
     expect(cwd).toBe(dir);
-  });
-
-  it("和主会话同一份开场，缓存才接得上：主会话启动后 prompt.md 又被改过，仍用它启动时那份", async () => {
-    writeFileSync(join(dir, "prompt.md"), "启动时的开场");
-    const pinned = pinLaunchedPrompt(join(dir, "prompt.md"));
-    writeFileSync(join(dir, "prompt.md"), "记忆改过的开场");
-    const f = createClaudeForker();
-    await f.write(source(), await f.fork(source(), never), "p", never);
-    const { argv } = call();
-    expect(valueOf(argv, "--system-prompt-snapshot")).toBe("off");
-    expect(valueOf(argv, "--append-system-prompt-file")).toBe(pinned);
-    expect(readFileSync(pinned, "utf8")).toBe("启动时的开场");
-  });
-
-  it("老版本 claude 不认识 --system-prompt-snapshot：去掉再写一次；别的错不重试", async () => {
-    const f = createClaudeForker();
-    const old = source();
-    old.launch.env.FAKE_MODE = "old";
-    await expect(f.write(old, await f.fork(old, never), "请写交接", never)).resolves.toMatchObject({ text: "交接正文" });
-    expect(call().argv).not.toContain("--system-prompt-snapshot");
-    expect(call().stdin).toBe("请写交接");
-    const broken = source();
-    broken.launch.env.FAKE_MODE = "fail";
-    await expect(f.write(broken, await f.fork(broken, never), "p", never)).rejects.toThrow(/boom/);
-    expect(call().argv).toContain("--system-prompt-snapshot");
   });
 
   it("环境变量：launch.env 照传，没有 HUB_TOKEN、HUB_SOCK（连守护进程自己环境里的也去掉），没有父会话变量", async () => {

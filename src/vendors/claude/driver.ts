@@ -47,7 +47,6 @@ import {
   type Proc,
   type SessionState,
 } from "./driver-state.ts";
-import { pinLaunchedPrompt } from "./prompt-snapshot.ts";
 import { ensureClaudeSkillPlugin } from "./skills.ts";
 import { personaSeenAtStart } from "../../daemon/driver/persona-note.ts";
 import { assistantContext } from "../../daemon/driver/usage.ts";
@@ -374,7 +373,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
     if (files.skillsDir) ensureClaudeSkillPlugin(files.skillsDir);
     const claudePath = this.#resolveClaudePath();
     const rebuildsPrompt = this.#rebuildsPrompt(claudePath);
-    const claudeArgs = buildClaudeArgs(row, { ...files, promptFile: pinLaunchedPrompt(files.promptFile) }, resume, rebuildsPrompt);
+    const claudeArgs = buildClaudeArgs(row, files, resume, rebuildsPrompt);
     let launch: ScopedSpawn;
     let childEnv: Record<string, string> = { ...files.env };
 

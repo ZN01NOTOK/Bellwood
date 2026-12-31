@@ -109,7 +109,7 @@ describe("W5 组装 + 端到端", () => {
     const launchDir = realpathSync.native(join(env.home, "state", "launch", String(state.sessions[0]!.sessionId)));
     const argv = launch!.argv;
     const promptFile = argv[argv.indexOf("--append-system-prompt-file") + 1]!;
-    expect(promptFile).toBe(join(launchDir, "launched-prompt.md"));
+    expect(promptFile).toBe(join(launchDir, "prompt.md"));
     const prompt = readFileSync(promptFile, "utf8");
     expect(prompt).toContain(`- Project manager — ${DEFAULT_PM_NAME}`);
     expect(prompt).toContain("hub help worker start");

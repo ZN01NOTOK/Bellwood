@@ -14,7 +14,6 @@ import type {
   RateLimitWindow,
 } from "../../shared/index.ts";
 import { runPs } from "../../daemon/driver/process.ts";
-import { REBUILD_PROMPT_ARGS, rejectsSnapshotFlag } from "./prompt-snapshot.ts";
 import { claudePluginDirOf } from "./skills.ts";
 import { StreamingToolPreviewTracker, lineUuid, pickStepInput, userContent } from "../../daemon/driver/protocol.ts";
 import { toolResultOutputs } from "../_common/tool-output.ts";
@@ -287,6 +286,7 @@ export function mainModelWindow(result: Record<string, unknown>, model: string):
 }
 
 export const CLAUDE_PERMISSION_PROMPT_TOOL = "stdio";
+const SNAPSHOT_FLAG = "--system-prompt-snapshot";
 
 export function buildClaudeArgs(session: AgentSessionRow, files: LaunchFiles, resume: boolean, rebuildPrompt = true): string[] {
   const args = [
@@ -306,7 +306,8 @@ export function buildClaudeArgs(session: AgentSessionRow, files: LaunchFiles, re
   if (session.role === "worker") {
     args.push("--exclude-dynamic-system-prompt-sections");
   }
-  if (rebuildPrompt) args.push(...REBUILD_PROMPT_ARGS);
+  // By default claude keeps sending the system prompt recorded on a conversation's first request, even after --resume.
+  if (rebuildPrompt) args.push(SNAPSHOT_FLAG, "off");
   args.push("--append-system-prompt-file", files.promptFile);
   if (files.settingsFile) args.push("--settings", files.settingsFile);
   if (files.skillsDir) args.push("--plugin-dir", claudePluginDirOf(files.skillsDir));
@@ -316,7 +317,8 @@ export function buildClaudeArgs(session: AgentSessionRow, files: LaunchFiles, re
 }
 
 export function detectArgsConflict(stderr: string): "session_in_use" | "no_conversation" | "snapshot_flag" | null {
-  if (rejectsSnapshotFlag(stderr)) return "snapshot_flag";
+  // The docs and the changelog disagree on which version added the flag, so trust the CLI's own rejection.
+  if (stderr.includes(`unknown option '${SNAPSHOT_FLAG}'`)) return "snapshot_flag";
   if (/Session ID \S+ is already in use/i.test(stderr)) return "session_in_use";
   if (/No conversation found/i.test(stderr)) return "no_conversation";
   return null;

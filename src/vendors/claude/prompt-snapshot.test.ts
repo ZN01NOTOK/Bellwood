@@ -1,7 +1,9 @@
 // 续接老会话时模型拿到的开场：claude 默认沿用会话第一次请求时记下的系统提示词，Bellwood 升级后要换成当前的，历史照旧。
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { makeHarness, type Harness } from "../../daemon/driver/test-helpers.ts";
+import { FAKE_CLAUDE, makeHarness, type Harness } from "../../daemon/driver/test-helpers.ts";
+import { createClaudeForker } from "./handover.ts";
 
 const FLAG = "--system-prompt-snapshot";
 
@@ -54,16 +56,47 @@ describe("续接时的开场", () => {
     expect(t.argvs().map((argv) => valueOf(argv, FLAG))).toEqual(["off", "off", "off"]);
   });
 
-  it("进程活着时开场文件不变：后来的投递重写 prompt.md，不影响正在跑的这份", async () => {
-    h = makeHarness();
-    const t = h;
-    t.launch.prompt = "启动时的开场";
-    const s = t.addSession();
-    await turn(t, s.id, 1, 1);
-    t.launch.prompt = "记忆改过的开场";
-    await turn(t, s.id, 2, 2);
-    expect(t.argvs()).toHaveLength(1);
-    expect(readFileSync(valueOf(t.argvs()[0]!, "--append-system-prompt-file")!, "utf8")).toBe("启动时的开场");
+  it("记忆文件增减：普通投递沿用进程启动时的清单，热替换后的进程拿到最新清单", async () => {
+    let listing = "a.md";
+    let fingerprint = "v1";
+    h = makeHarness({
+      driver: {
+        prepareLaunch: async (_row, previous) => {
+          const memoryListing = previous ?? { dir: "/memory", text: listing };
+          const promptFile = join(h!.dir, "prompt.md");
+          writeFileSync(promptFile, memoryListing.text);
+          return { promptFile, memoryListing, env: {}, fingerprint };
+        },
+      },
+    });
+    const s = h.addSession();
+    await turn(h, s.id, 1, 1);
+    listing = "a.md b.md";
+    await turn(h, s.id, 2, 2);
+    expect(h.argvs()).toHaveLength(1);
+    expect(readFileSync(join(h.dir, "prompt.md"), "utf8")).toBe("a.md");
+    fingerprint = "v2";
+    await turn(h, s.id, 3, 3);
+    expect(h.modelPrompts()).toEqual(["a.md", "a.md b.md"]);
+  });
+
+  it("交接复制不关快照：记着旧开场、升级后还没续接过的会话，复制那份接着用记录的开场", async () => {
+    h = makeHarness({ script: { unknownOptions: [FLAG] } });
+    h.launch.prompt = "旧版开场";
+    const s = h.addSession();
+    await turn(h, s.id, 1, 1);
+    await h.driver.shutdown();
+    const promptFile = join(h.dir, "prompt.md");
+    writeFileSync(promptFile, "新版开场");
+    const env = { PATH: process.env.PATH ?? "", FAKE_CLAUDE_LOG: join(h.dir, "fake-claude.log"), FAKE_CLAUDE_STATE: h.dir };
+    const source = {
+      sessionId: s.id, vendor: "claude" as const, vendorSessionId: s.vendorSessionId, executablePath: FAKE_CLAUDE,
+      cwd: h.dir, addDirs: [], model: null, effort: null, launch: { promptFile, env, fingerprint: "" },
+    };
+    const forker = createClaudeForker();
+    const signal = new AbortController().signal;
+    await forker.write(source, await forker.fork(source, signal), "写交接", signal);
+    expect(h.modelPrompts()).toEqual(["旧版开场", "旧版开场"]);
   });
 });
 
